@@ -27,9 +27,13 @@ render.experimental.xml
 # Keystore files
 *.jks
 *.keystore
+keystore.properties
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json
 
 # Android Profiling
 *.hprof
+
+# Bản build APK phát hành sẵn trong dist/ được giữ lại có chủ đích (xem README)
+!dist/*.apk

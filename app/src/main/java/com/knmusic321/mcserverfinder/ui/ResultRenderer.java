@@ -1,0 +1,314 @@
+package com.knmusic321.mcserverfinder.ui;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.StyleSpan;
+import android.text.style.UnderlineSpan;
+import android.util.Base64;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.knmusic321.mcserverfinder.core.CheckResult;
+import com.knmusic321.mcserverfinder.core.MotdFormatter;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/** Dựng thẻ hiển thị kết quả kiểm tra server (dùng lại cho kết quả trong tab Kiểm tra và Lịch sử). */
+public final class ResultRenderer {
+
+    private ResultRenderer() {
+    }
+
+    /** Dựng thẻ kết quả đầy đủ. */
+    public static View render(Context c, final CheckResult r) {
+        LinearLayout card = Ui.card(c);
+        card.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // ---- Hàng tiêu đề: chấm trạng thái + host:port + nhãn ----
+        LinearLayout head = Ui.row(c);
+
+        View dot = new View(c);
+        dot.setBackground(Ui.circle(r.online ? Ui.ONLINE : Ui.OFFLINE));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10));
+        dotLp.rightMargin = Ui.dp(c, 8);
+        head.addView(dot, dotLp);
+
+        TextView hostView = Ui.text(c, r.host + ":" + r.port, 16, Ui.TEXT, true);
+        hostView.setSingleLine(true);
+        hostView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        head.addView(hostView, hostLp);
+
+        TextView badge = Ui.text(c, r.online ? "ONLINE" : "OFFLINE", 11,
+                r.online ? Ui.ONLINE : Ui.OFFLINE, true);
+        badge.setPadding(Ui.dp(c, 8), Ui.dp(c, 3), Ui.dp(c, 8), Ui.dp(c, 3));
+        badge.setBackground(Ui.roundedStroke(r.online ? 0x223BA55D : 0x22E57373,
+                r.online ? Ui.ONLINE : Ui.OFFLINE, 20, 1, c));
+        head.addView(badge);
+
+        card.addView(head);
+
+        if (r.online) {
+            renderOnline(c, card, r);
+        } else {
+            renderOffline(c, card, r);
+        }
+
+        // Dòng chân: độ trễ + tổng thời gian + IP phân giải
+        String meta = "Thời gian phản hồi: " + r.latencyMs + " ms  •  Tổng: " + r.totalMs + " ms";
+        TextView metaView = Ui.text(c, meta, 11, Ui.TEXT_FAINT);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = Ui.dp(c, 10);
+        card.addView(metaView, mlp);
+
+        if (r.resolvedIps.size() > 0) {
+            StringBuilder ips = new StringBuilder("IP: ");
+            for (int i = 0; i < r.resolvedIps.size(); i++) {
+                if (i > 0) {
+                    ips.append(", ");
+                }
+                ips.append(r.resolvedIps.get(i));
+            }
+            TextView ipView = Ui.text(c, ips.toString(), 11, Ui.TEXT_FAINT);
+            ipView.setSingleLine(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(c, 3);
+            card.addView(ipView, lp);
+        }
+        if (r.srvUsed) {
+            TextView srv = Ui.text(c, "SRV: " + r.srvHost + ":" + r.srvPort, 11, Ui.INFO);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(c, 3);
+            card.addView(srv, lp);
+        }
+        return card;
+    }
+
+    private static void renderOnline(Context c, LinearLayout card, CheckResult r) {
+        // ---- MOTD với màu sắc ----
+        LinearLayout motdBox = new LinearLayout(c);
+        motdBox.setOrientation(LinearLayout.VERTICAL);
+        motdBox.setBackground(Ui.rounded(Ui.BG_DARK, 10, c));
+        motdBox.setPadding(Ui.dp(c, 10), Ui.dp(c, 9), Ui.dp(c, 10), Ui.dp(c, 9));
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mbLp.topMargin = Ui.dp(c, 10);
+        motdBox.setLayoutParams(mbLp);
+
+        String legacy = r.motdLegacy == null || r.motdLegacy.length() == 0 ? "§7(không có MOTD)" : r.motdLegacy;
+        String[] lines = legacy.split("\n", -1);
+        for (int i = 0; i < lines.length && i < 6; i++) {
+            SpannableStringBuilder ssb = buildStyled(c, lines[i]);
+            TextView tv = new TextView(c);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            tv.setTextColor(Ui.TEXT);
+            tv.setTypeface(Typeface.MONOSPACE);
+            tv.setLineSpacing(Ui.dp(c, 2), 1f);
+            tv.setText(ssb);
+            tv.setTextIsSelectable(false);
+            motdBox.addView(tv);
+        }
+        card.addView(motdBox);
+
+        // ---- Thông tin phiên bản / người chơi ----
+        LinearLayout stats = Ui.row(c);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = Ui.dp(c, 10);
+        stats.setLayoutParams(stLp);
+
+        // Cột trái: phiên bản
+        LinearLayout colV = Ui.column(c);
+        colV.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        colV.addView(Ui.text(c, "PHIÊN BẢN", 10, Ui.TEXT_FAINT, true));
+        String ver = r.versionName == null || r.versionName.length() == 0 ? "Không rõ" : r.versionName;
+        TextView verView = Ui.text(c, ver, 13, Ui.TEXT);
+        verView.setSingleLine(true);
+        verView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        colV.addView(verView);
+        colV.addView(Ui.text(c, "giao thức " + r.protocol, 11, Ui.TEXT_DIM));
+        stats.addView(colV);
+
+        // Cột phải: người chơi
+        LinearLayout colP = Ui.column(c);
+        colP.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        colP.addView(Ui.text(c, "NGƯỜI CHƠI", 10, Ui.TEXT_FAINT, true));
+        LinearLayout pRow = Ui.row(c);
+        TextView pCount = Ui.text(c, String.valueOf(r.playersOnline), 18, Ui.ACCENT, true);
+        pRow.addView(pCount);
+        TextView pMax = Ui.text(c, " / " + r.playersMax, 13, Ui.TEXT_DIM);
+        LinearLayout.LayoutParams pmlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pmlp.leftMargin = Ui.dp(c, 2);
+        pRow.addView(pMax, pmlp);
+        colP.addView(pRow);
+
+        // Thanh đầy
+        LinearLayout barWrap = new LinearLayout(c);
+        barWrap.setBackground(Ui.rounded(0xFF223040, 4, c));
+        LinearLayout.LayoutParams bwLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 6));
+        bwLp.topMargin = Ui.dp(c, 6);
+        barWrap.setLayoutParams(bwLp);
+        View fill = new View(c);
+        float ratio = r.playersMax > 0 ? Math.min(1f, Math.max(0f, (float) r.playersOnline / r.playersMax)) : 0f;
+        if (ratio > 0f) {
+            fill.setBackground(Ui.rounded(r.playersMax > 0 && r.playersOnline >= r.playersMax ? Ui.WARN : Ui.ACCENT, 4, c));
+            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, ratio);
+            View spacer = new View(c);
+            barWrap.addView(fill, fLp);
+            barWrap.addView(spacer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - ratio));
+        }
+        colP.addView(barWrap);
+        stats.addView(colP);
+        card.addView(stats);
+
+        if (r.playersSample.size() > 0) {
+            StringBuilder sb = new StringBuilder("Đang online: ");
+            for (int i = 0; i < r.playersSample.size(); i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(r.playersSample.get(i));
+            }
+            TextView sample = Ui.text(c, sb.toString(), 12, Ui.TEXT_DIM);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(c, 8);
+            card.addView(sample, lp);
+        }
+
+        // ---- Biểu tượng server (favicon) ----
+        if (r.faviconBase64 != null) {
+            try {
+                byte[] bytes = Base64.decode(r.faviconBase64, Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp != null) {
+                    ImageView iv = new ImageView(c);
+                    iv.setImageBitmap(bmp);
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    int size = Ui.dp(c, 48);
+                    iv.setBackground(Ui.roundedStroke(Ui.BG_DARK, Ui.STROKE, 8, 1, c));
+                    iv.setPadding(Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3));
+                    iv.setAdjustViewBounds(false);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+                    lp.topMargin = Ui.dp(c, 10);
+                    card.addView(iv, lp);
+                }
+            } catch (Throwable ignored) {
+                // favicon hỏng: bỏ qua
+            }
+        }
+    }
+
+    private static void renderOffline(Context c, LinearLayout card, CheckResult r) {
+        TextView err = Ui.text(c, r.error == null || r.error.length() == 0 ? "Không kết nối được tới server" : r.error,
+                13, Ui.OFFLINE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(c, 8);
+        card.addView(err, lp);
+    }
+
+    /** Chuyển chuỗi legacy Minecraft thành Spannable nhiều màu/kiểu. */
+    public static SpannableStringBuilder buildStyled(Context c, String legacy) {
+        List<MotdFormatter.Segment> segs = MotdFormatter.parse(legacy);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        for (int i = 0; i < segs.size(); i++) {
+            MotdFormatter.Segment s = segs.get(i);
+            if (s.text == null || s.text.length() == 0) {
+                continue;
+            }
+            int start = sb.length();
+            sb.append(s.text);
+            int end = sb.length();
+            sb.setSpan(new ForegroundColorSpan(s.color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (s.bold) {
+                sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (s.italic) {
+                sb.setSpan(new StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (s.underline) {
+                sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (s.strike) {
+                sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (s.color == 0xFF000000) {
+                // màu đen trên nền tối: đổi sang xám đậm để đọc được
+                sb.setSpan(new ForegroundColorSpan(0xFF6B7A8C), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return sb;
+    }
+
+    /** Dựng hàng rút gọn cho lịch sử. */
+    public static View renderHistoryRow(Context c, String host, int port, String motdPlain,
+                                       String version, int online, int max, boolean up, long timeMs,
+                                       View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
+        LinearLayout row = Ui.row(c);
+        row.setBackground(Ui.rounded(Ui.SURFACE, 12, c));
+        row.setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
+        row.setClickable(true);
+        row.setOnClickListener(onClick);
+        if (onLongClick != null) {
+            row.setOnLongClickListener(onLongClick);
+        }
+
+        View dot = new View(c);
+        dot.setBackground(Ui.circle(up ? Ui.ONLINE : Ui.OFFLINE));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10));
+        dotLp.rightMargin = Ui.dp(c, 10);
+        row.addView(dot, dotLp);
+
+        LinearLayout col = Ui.column(c);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView title = Ui.text(c, host + ":" + port, 14, Ui.TEXT, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        col.addView(title);
+        String sub;
+        if (up) {
+            sub = (motdPlain == null || motdPlain.length() == 0 ? "(không có MOTD)" : motdPlain)
+                    + (version != null && version.length() > 0 ? "  •  " + version : "");
+        } else {
+            sub = "Ngoại tuyến lần kiểm tra gần nhất";
+        }
+        TextView subView = Ui.text(c, sub, 12, Ui.TEXT_DIM);
+        subView.setSingleLine(true);
+        subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(subView);
+        row.addView(col);
+
+        LinearLayout right = Ui.column(c);
+        right.setGravity(Gravity.END);
+        if (up) {
+            TextView cnt = Ui.text(c, online + "/" + max, 13, Ui.ACCENT, true);
+            cnt.setGravity(Gravity.END);
+            right.addView(cnt);
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("HH:mm dd/MM", Locale.getDefault());
+        TextView time = Ui.text(c, fmt.format(new Date(timeMs)), 11, Ui.TEXT_FAINT);
+        right.addView(time);
+        row.addView(right);
+        return row;
+    }
+}

@@ -1,0 +1,243 @@
+package com.knmusic321.mcserverfinder.core;
+
+import org.junit.Test;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/** Kiểm thử mạng trên loopback: ServerPinger, PortScanner, SubnetScanner, NetInfo. */
+public class NetworkTest {
+
+    // ---------------- ServerPinger ----------------
+
+    @Test
+    public void pingOnlineServerReturnsAllFields() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            final AtomicInteger steps = new AtomicInteger(0);
+            CheckResult r = ServerPinger.ping("127.0.0.1", srv.port(), 2000, new ServerPinger.Listener() {
+                public void onStep(String msg, CheckResult partial) {
+                    steps.incrementAndGet();
+                }
+            });
+            assertTrue(r.online);
+            assertEquals("", r.error);
+            assertEquals("127.0.0.1", r.host);
+            assertEquals(srv.port(), r.port);
+            assertEquals("Paper 1.20.4", r.versionName);
+            assertEquals(765, r.protocol);
+            assertEquals(2, r.playersOnline);
+            assertEquals(20, r.playersMax);
+            assertEquals(2, r.playersSample.size());
+            assertEquals("Steve", r.playersSample.get(0));
+            assertEquals("\u00A7aHello \u00A76\u00A7lWorld\u00A7r\u00A7r", r.motdLegacy);
+            assertEquals("iVBORw0KGgo=", r.faviconBase64);
+            assertTrue("phải có IP phân giải", r.resolvedIps.size() >= 1);
+            assertTrue("ping phải >= 0", r.latencyMs >= 0);
+            assertTrue("phải có bước tiến trình", steps.get() >= 2);
+            assertTrue("totalMs >= 0", r.totalMs >= 0);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    public void pingHandlesServerThatClosesAfterStatus() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), false);
+        try {
+            CheckResult r = ServerPinger.ping("127.0.0.1", srv.port(), 2000, null);
+            assertTrue("server phải được coi là online dù đóng sau status", r.online);
+            assertEquals("Paper 1.20.4", r.versionName);
+            assertTrue(r.latencyMs >= 0);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    public void pingRefusedConnectionIsOffline() throws Exception {
+        int port = TestSupport.unusedPort();
+        CheckResult r = ServerPinger.ping("127.0.0.1", port, 1500, null);
+        assertFalse(r.online);
+        assertTrue(r.error.length() > 0);
+        assertEquals(port, r.port);
+    }
+
+    @Test
+    public void pingSilentServerTimesOut() throws Exception {
+        TestSupport.SilentServer srv = new TestSupport.SilentServer();
+        try {
+            CheckResult r = ServerPinger.ping("127.0.0.1", srv.port(), 400, null);
+            assertFalse(r.online);
+            assertTrue("phải báo lỗi", r.error.length() > 0);
+            assertTrue("không được chờ quá lâu", r.totalMs < 3000);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    public void pingUnknownHostIsOffline() {
+        CheckResult r = ServerPinger.ping("khong-ton-tai.invalid", 0, 1500, null);
+        assertFalse(r.online);
+        assertTrue(r.error.length() > 0);
+    }
+
+    @Test
+    public void pingNonMinecraftServiceIsOffline() throws Exception {
+        // Server TCP trả về dữ liệu rác => không phải Minecraft
+        final ServerSocket ss = new ServerSocket(0);
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    java.net.Socket s = ss.accept();
+                    s.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".getBytes("UTF-8"));
+                    s.getOutputStream().flush();
+                    s.close();
+                } catch (IOException ignored) {
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        try {
+            CheckResult r = ServerPinger.ping("127.0.0.1", ss.getLocalPort(), 1000, null);
+            assertFalse(r.online);
+        } finally {
+            ss.close();
+        }
+    }
+
+    @Test
+    public void isOnlineMatchesPing() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            assertTrue(ServerPinger.isOnline("127.0.0.1", srv.port(), 2000));
+        } finally {
+            srv.close();
+        }
+        assertFalse(ServerPinger.isOnline("127.0.0.1", TestSupport.unusedPort(), 500));
+    }
+
+    // ---------------- PortScanner ----------------
+
+    @Test
+    public void portScannerFindsOpenServerInRange() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            int p = srv.port();
+            List<CheckResult> found = PortScanner.scan("127.0.0.1", p, p, 4, 1500, new AtomicBoolean(false), null);
+            assertEquals(1, found.size());
+            assertEquals(p, found.get(0).port);
+            assertTrue(found.get(0).online);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    public void portScannerHandlesEmptyRange() {
+        List<CheckResult> found = PortScanner.scan("127.0.0.1", 0, 0, 2, 200, new AtomicBoolean(false), null);
+        assertEquals(0, found.size());
+    }
+
+    @Test
+    public void portScannerRespectsCancel() throws Exception {
+        AtomicBoolean cancel = new AtomicBoolean(true);
+        List<CheckResult> found = PortScanner.scan("127.0.0.1", 1, 100, 4, 100, cancel, null);
+        assertEquals(0, found.size());
+    }
+
+    // ---------------- SubnetScanner ----------------
+
+    @Test
+    public void subnetScannerFindsServerOnListedHostAndPort() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            List<String> hosts = Arrays.asList("127.0.0.1");
+            List<Integer> ports = Arrays.asList(Integer.valueOf(srv.port()), Integer.valueOf(TestSupport.unusedPort()));
+            final AtomicInteger foundCb = new AtomicInteger(0);
+            List<CheckResult> found = SubnetScanner.scan(hosts, ports, 4, 1500, new AtomicBoolean(false),
+                    new SubnetScanner.Callback() {
+                        public void onProgress(int done, int total, int foundCount) {
+                        }
+
+                        public void onFound(CheckResult result) {
+                            foundCb.incrementAndGet();
+                        }
+                    });
+            assertEquals(1, found.size());
+            assertEquals(srv.port(), found.get(0).port);
+            assertEquals(1, foundCb.get());
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    public void subnetScannerReturnsEmptyForNothingFound() throws Exception {
+        List<String> hosts = Arrays.asList("127.0.0.1");
+        List<Integer> ports = Arrays.asList(Integer.valueOf(TestSupport.unusedPort()));
+        List<CheckResult> found = SubnetScanner.scan(hosts, ports, 2, 400, new AtomicBoolean(false), null);
+        assertEquals(0, found.size());
+    }
+
+    // ---------------- NetInfo ----------------
+
+    @Test
+    public void hostsIn24Generates254Hosts() {
+        List<String> hosts = NetInfo.hostsIn24("192.168.10");
+        assertEquals(254, hosts.size());
+        assertEquals("192.168.10.1", hosts.get(0));
+        assertEquals("192.168.10.254", hosts.get(253));
+    }
+
+    @Test
+    public void parseRangeSupportsCidrDashAndPrefix() {
+        List<String> cidr = NetInfo.parseRange("192.168.1.0/24");
+        assertEquals(254, cidr.size());
+        assertEquals("192.168.1.1", cidr.get(0));
+        assertEquals("192.168.1.254", cidr.get(253));
+
+        List<String> dash = NetInfo.parseRange("192.168.1.10-12");
+        assertEquals(Arrays.asList("192.168.1.10", "192.168.1.11", "192.168.1.12"), dash);
+
+        List<String> prefix = NetInfo.parseRange("10.0.5");
+        assertEquals(254, prefix.size());
+        assertEquals("10.0.5.254", prefix.get(253));
+
+        List<String> single = NetInfo.parseRange("192.168.1.7/32");
+        assertEquals(Arrays.asList("192.168.1.7"), single);
+    }
+
+    @Test
+    public void parseRangeRejectsInvalid() {
+        assertEquals(0, NetInfo.parseRange(null).size());
+        assertEquals(0, NetInfo.parseRange("").size());
+        assertEquals(0, NetInfo.parseRange("abc").size());
+        assertEquals(0, NetInfo.parseRange("192.168.1.0/16").size());
+        assertEquals(0, NetInfo.parseRange("192.168.1.20-10").size());
+        assertEquals(0, NetInfo.parseRange("192.168.1.0-999").size());
+    }
+
+    @Test
+    public void localNetworksReturnsList() {
+        List<NetInfo.LocalNetwork> nets = NetInfo.localNetworks();
+        assertNotNull(nets);
+        for (int i = 0; i < nets.size(); i++) {
+            NetInfo.LocalNetwork n = nets.get(i);
+            assertTrue(n.cidr24().endsWith(".0/24"));
+            assertFalse(n.ip.startsWith("127."));
+        }
+    }
+}

@@ -1,0 +1,137 @@
+package com.knmusic321.mcserverfinder.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.knmusic321.mcserverfinder.core.CheckResult;
+import com.knmusic321.mcserverfinder.core.MotdFormatter;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Lưu lịch sử kiểm tra server trong SharedPreferences (tối đa 50 mục). */
+public final class HistoryStore {
+
+    private static final String PREFS = "mc_finder_history";
+    private static final String KEY = "entries";
+    private static final int MAX_ENTRIES = 50;
+
+    public static final class Entry {
+        public String host;
+        public int port;
+        public String motdPlain;
+        public String versionName;
+        public int playersOnline;
+        public int playersMax;
+        public boolean online;
+        public long timeMs;
+    }
+
+    private final SharedPreferences prefs;
+
+    public HistoryStore(Context context) {
+        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public synchronized List<Entry> list() {
+        List<Entry> out = new ArrayList<Entry>();
+        String raw = prefs.getString(KEY, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                Entry e = new Entry();
+                e.host = o.optString("host", "");
+                e.port = o.optInt("port", 25565);
+                e.motdPlain = o.optString("motd", "");
+                e.versionName = o.optString("version", "");
+                e.playersOnline = o.optInt("online", 0);
+                e.playersMax = o.optInt("max", 0);
+                e.online = o.optBoolean("up", false);
+                e.timeMs = o.optLong("time", 0L);
+                if (e.host.length() > 0) {
+                    out.add(e);
+                }
+            }
+        } catch (Throwable ignored) {
+            // dữ liệu hỏng: trả về danh sách rỗng
+        }
+        return out;
+    }
+
+    public synchronized void add(CheckResult r) {
+        if (r == null || r.host == null) {
+            return;
+        }
+        List<Entry> entries = list();
+        Entry e = new Entry();
+        e.host = r.host;
+        e.port = r.port > 0 ? r.port : 25565;
+        e.motdPlain = MotdFormatter.strip(r.motdLegacy);
+        if (e.motdPlain.length() > 80) {
+            e.motdPlain = e.motdPlain.substring(0, 80) + "…";
+        }
+        e.versionName = r.versionName == null ? "" : r.versionName;
+        e.playersOnline = r.online ? r.playersOnline : 0;
+        e.playersMax = r.online ? r.playersMax : 0;
+        e.online = r.online;
+        e.timeMs = System.currentTimeMillis();
+        // Xóa mục cũ trùng host:port rồi thêm lên đầu
+        List<Entry> next = new ArrayList<Entry>();
+        next.add(e);
+        for (int i = 0; i < entries.size(); i++) {
+            Entry old = entries.get(i);
+            if (old.host.equalsIgnoreCase(e.host) && old.port == e.port) {
+                continue;
+            }
+            if (next.size() < MAX_ENTRIES) {
+                next.add(old);
+            }
+        }
+        save(next);
+    }
+
+    public synchronized void remove(String host, int port) {
+        List<Entry> entries = list();
+        List<Entry> next = new ArrayList<Entry>();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry old = entries.get(i);
+            if (old.host.equalsIgnoreCase(host) && old.port == port) {
+                continue;
+            }
+            next.add(old);
+        }
+        save(next);
+    }
+
+    public synchronized void clear() {
+        prefs.edit().remove(KEY).apply();
+    }
+
+    private void save(List<Entry> entries) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < entries.size(); i++) {
+                Entry e = entries.get(i);
+                JSONObject o = new JSONObject();
+                o.put("host", e.host);
+                o.put("port", e.port);
+                o.put("motd", e.motdPlain);
+                o.put("version", e.versionName);
+                o.put("online", e.playersOnline);
+                o.put("max", e.playersMax);
+                o.put("up", e.online);
+                o.put("time", e.timeMs);
+                arr.put(o);
+            }
+            prefs.edit().putString(KEY, arr.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+}
