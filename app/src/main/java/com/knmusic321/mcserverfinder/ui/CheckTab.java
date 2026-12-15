@@ -131,7 +131,7 @@ public final class CheckTab {
             for (int i = 0; i < max; i++) {
                 final HistoryStore.Entry e = entries.get(i);
                 View row = ResultRenderer.renderHistoryRow(c, e.host, e.port, e.motdPlain, e.versionName,
-                        e.playersOnline, e.playersMax, e.online, e.timeMs,
+                        e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins,
                         new View.OnClickListener() {
                             public void onClick(View v) {
                                 input.setText(e.host + (e.port != 25565 ? ":" + e.port : ""));
@@ -262,11 +262,7 @@ public final class CheckTab {
 
     private void copyToClipboard(String s) {
         try {
-            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("server", s));
-                Toast.makeText(activity, "Đã sao chép: " + s, Toast.LENGTH_SHORT).show();
-            }
+            Ui.copyToClipboard(activity, "server", s);
         } catch (Throwable ignored) {
         }
     }

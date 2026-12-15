@@ -42,7 +42,9 @@ Mỗi kết quả hiện: địa chỉ `host:port`, nhãn phân loại, nguồn 
 | **Quét mạng** | Quét dải mạng tùy chọn (`192.168.1.0/24`, `192.168.1.10-60`, `192.168.1`) trên các cổng bạn nhập — không giới hạn số đích, lưu ngay Lịch sử |
 | **Quét cổng** | Quét dải/danh sách cổng (`31000-39900`, `25565,25566`, `1-65535`) trên một host — **không giới hạn số cổng**, có log tiến độ, chạm để dừng, lưu ngay Lịch sử |
 | **Nhập tay** | Kiểm tra một địa chỉ cụ thể (tên miền/IPv4/IPv6/`minecraft://…`) — có tra SRV qua DoH |
-| **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`) — chạm để kiểm tra lại, chạm giữ để xóa |
+| **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`), chia **2 nhóm**: 🟢 CÓ NGƯỜI CHƠI / ⚪ KHÔNG CÓ NGƯỜI CHƠI. Nút **🔄 Reload** kiểm tra lại từng server và **chỉ cập nhật** thông tin (online/người chơi/phiên bản/plugin/thời gian) — **không xóa mục nào**. Chạm để kiểm tra lại, chạm giữ để xóa từng mục, nút **Xóa toàn bộ lịch sử** để xóa hết |
+
+Mọi thẻ kết quả và hàng lịch sử đều có **icon 📋 sao chép nhanh địa chỉ IP** (chạm là sao chép ngay, không cần chạm giữ). Thẻ kết quả còn hiện **🧩 danh sách plugin/mod** mà server công bố (trường JSON `plugins`/`modinfo` — server không công bố thì không hiện).
 
 ## Cách hoạt động kỹ thuật
 
@@ -52,6 +54,9 @@ Mỗi kết quả hiện: địa chỉ `host:port`, nhãn phân loại, nguồn 
 - **Đổi cổng + đảo IP**: chế độ `Options.continuous = true` quét LAN **liên tục** — `shuffledPortDeck()` xáo bộ bài toàn bộ cổng 1024–65534, mỗi vòng `drawPorts()` rút 6 cổng mới (không lặp cho tới khi dùng hết bộ bài, bỏ qua cổng phổ biến đã quét vòng 1), `shuffled()` đảo thứ tự IP mỗi vòng; hạt giống ngẫu nhiên theo thời gian. Chạy `planRounds()` cho chế độ hữu hạn.
 - **Chờ xong mới chuyển**: `PortScanner`/`SubnetScanner` chờ đến khi các luồng quét xong (hoặc bị hủy) thay vì cắt ở 60/90 giây.
 - **Log**: `AutoDiscovery.formatFoundLog()` tạo dòng `✔ ONLINE #n: host:port · CÓ NGƯỜI CHƠI x/y · ping · phiên bản · [nguồn]`; đích offline không ghi log.
+- **Sao chép nhanh**: `Ui.copyIconButton()` — nút 📋 trên thẻ kết quả/hàng lịch sử, chạm là sao chép `host[:port]` vào clipboard.
+- **Plugin**: `core/Plugins.extract()` đọc `plugins.modinfo.modList[].modid` / `plugins[]` / `modinfo` từ JSON status (giới hạn 24 tên, loại trùng), `StatusJson.fill()` đổ vào `CheckResult.plugins`; thẻ kết quả hiện `🧩 Plugin (n): …`, `HistoryStore` lưu chuỗi gộp vào lịch sử.
+- **Lịch sử 2 nhóm + Reload**: `HistoryTab.refresh()` chia `hasPlayers()` (online + có người chơi) / còn lại; `HistoryStore.update()` cập nhật tại chỗ một mục (không xóa), `reloadAll()` ping lại từng server rồi `update()` + vẽ lại dần.
 - **Thế giới LAN**: `MulticastSocket` join nhóm `224.0.2.60:4445`, lọc `[MOTD]…[/MOTD][AD]port[/AD]`, sau đó ping từng thế giới.
 - Hủy giữa chừng bằng cờ `AtomicBoolean`: quét cổng không giới hạn số cổng (tối đa 1–65535), dò tìm chạy liên tục đến khi bấm DỪNG.
 
@@ -120,7 +125,7 @@ app/src/test/java/.../core/
 
 ## Kiểm thử
 
-**62 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
+**67 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
 
 - JSON/VarInt/gói tin lỗi cắt, quá khổ
 - Ping server online, đóng sau status, cổng từ chối, server im lặng (timeout), dịch vụ không phải Minecraft
@@ -130,6 +135,7 @@ app/src/test/java/.../core/
 - **Đổi cổng / đảo IP**: cổng ngẫu nhiên nằm trong 1024–65534, không trùng nhau, không trùng cổng phổ biến hay vòng trước; `shuffled` giữ đủ IP và đổi thứ tự; `planRounds` đúng số vòng; bộ bài cổng đủ 64511 cổng không lặp; `drawPorts` rút không lặp qua 50 vòng
 - **Liên tục**: `continuousModeScansWithoutLimitUntilCancelled` — chạy nhiều vòng không tự dừng, tìm được server giả lập, chỉ kết thúc khi bị hủy, có log tổng kết vòng
 - **Log**: đích offline bị bỏ qua hoàn toàn (không log timeout/từ chối), chỉ log server ONLINE `✔ ONLINE #n …`
+- **Plugin**: trích xuất từ `plugins.modinfo.modList` (có version), từ mảng `plugins[]`, loại trùng theo tên, giới hạn 24; `join/split` lưu lịch sử không mất tên
 
 ## Giới hạn đã biết
 

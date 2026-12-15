@@ -1,5 +1,7 @@
 package com.knmusic321.mcserverfinder.ui;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -9,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Bảng màu và các hàm dựng view dùng chung cho giao diện. */
 public final class Ui {
@@ -124,6 +127,46 @@ public final class Ui {
         }
         lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
         v.setLayoutParams(lp);
+    }
+
+    /** Sao chép một chuỗi vào clipboard và hiện Toast xác nhận. */
+    public static void copyToClipboard(Context c, String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) c.getApplicationContext()
+                    .getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, text));
+                Toast.makeText(c, "Đã sao chép: " + text, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String addressOf(String host, int port) {
+        return host + (port != 25565 ? ":" + port : "");
+    }
+
+    /**
+     * Nút ICON sao chép nhanh địa chỉ IP server (dùng trong thẻ kết quả, hàng lịch sử…).
+     * Chạm là sao chép ngay, không cần giữ lâu.
+     */
+    public static TextView copyIconButton(final Context c, final String host, final int port) {
+        final String addr = addressOf(host, port);
+        TextView b = new TextView(c);
+        b.setText("📋");
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(c, 8), dp(c, 5), dp(c, 8), dp(c, 5));
+        b.setBackground(roundedStroke(0x1A64B5F6, 0x4464B5F6, 18, 1, c));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setContentDescription("Sao chép IP " + addr);
+        b.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                copyToClipboard(c, "server", addr);
+            }
+        });
+        return b;
     }
 
     public static void divider(Context c, LinearLayout parent) {

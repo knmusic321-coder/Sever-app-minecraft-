@@ -240,4 +240,64 @@ public class NetworkTest {
             assertFalse(n.ip.startsWith("127."));
         }
     }
+    // ---------------- Plugins ----------------
+
+    @Test
+    public void statusJsonExtractsPluginsFromModinfo() {
+        CheckResult r = new CheckResult();
+        r.host = "127.0.0.1";
+        StatusJson.fill(r, "{\"version\":{\"name\":\"Forge 1.20.1\",\"protocol\":763},"
+                + "\"players\":{\"max\":20,\"online\":0},\"description\":\"Forge\","
+                + "\"plugins\":{\"modinfo\":{\"type\":\"FML\",\"modList\":[{\"modid\":\"forge\",\"version\":\"47.2.0\"},{\"modid\":\"luckperms\",\"version\":\"5.4\"}]}}}");
+        assertEquals(2, r.plugins.size());
+        assertEquals("forge 47.2.0", r.plugins.get(0));
+        assertEquals("luckperms 5.4", r.plugins.get(1));
+    }
+
+    @Test
+    public void statusJsonExtractsPluginsFromArrayAndDedupes() {
+        CheckResult r = new CheckResult();
+        r.host = "127.0.0.1";
+        StatusJson.fill(r, "{\"version\":{\"name\":\"Paper\",\"protocol\":765},"
+                + "\"players\":{\"max\":20,\"online\":1},\"description\":\"Paper\","
+                + "\"plugins\":[\"EssentialsX\",\"essentialsx\",\"Vault\",\"\"]}");
+        assertEquals(2, r.plugins.size());
+        assertEquals("EssentialsX", r.plugins.get(0));
+        assertEquals("Vault", r.plugins.get(1));
+    }
+
+    @Test
+    public void statusJsonWithoutPluginsLeavesEmpty() {
+        CheckResult r = new CheckResult();
+        r.host = "127.0.0.1";
+        StatusJson.fill(r, TestSupport.sampleStatusJson());
+        assertNotNull(r.plugins);
+        assertEquals(0, r.plugins.size());
+    }
+
+    @Test
+    public void pluginsJoinAndSplitRoundTrip() {
+        List<String> in = new ArrayList<String>(Arrays.asList("forge 47.2.0", "luckperms 5.4", "Vault"));
+        String joined = Plugins.join(in);
+        assertEquals("forge 47.2.0, luckperms 5.4, Vault", joined);
+        List<String> back = Plugins.split(joined);
+        assertEquals(in, back);
+        assertEquals("", Plugins.join(new ArrayList<String>()));
+        assertEquals(0, Plugins.split("").size());
+    }
+
+    @Test
+    public void pluginsExtractCapsAtMax() {
+        StringBuilder sb = new StringBuilder("{\"plugins\":[");
+        for (int i = 0; i < 40; i++) {
+            if (i > 0) {
+                sb.append(",");
+            }
+            sb.append("\"plugin").append(i).append("\"");
+        }
+        sb.append("]}");
+        CheckResult r = new CheckResult();
+        StatusJson.fill(r, sb.toString());
+        assertEquals(Plugins.MAX_PLUGINS, r.plugins.size());
+    }
 }

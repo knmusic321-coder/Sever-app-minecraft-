@@ -74,6 +74,13 @@ public final class ResultRenderer {
         badge.setBackground(Ui.roundedStroke(badgeBg, badgeColor, 20, 1, c));
         head.addView(badge);
 
+        // Icon sao chép nhanh địa chỉ IP server
+        TextView copyBtn = Ui.copyIconButton(c, r.host, r.port);
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        copyLp.leftMargin = Ui.dp(c, 8);
+        head.addView(copyBtn, copyLp);
+
         card.addView(head);
 
         if (r.source != null && r.source.length() > 0) {
@@ -217,6 +224,15 @@ public final class ResultRenderer {
             card.addView(sample, lp);
         }
 
+        // ---- Plugin/mod mà server công bố (nếu có) ----
+        if (r.plugins != null && !r.plugins.isEmpty()) {
+            TextView pluginView = Ui.text(c, "🧩 Plugin (" + r.plugins.size() + "): " + joinPlugins(r.plugins), 12, Ui.TEXT_DIM);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(c, 8);
+            card.addView(pluginView, lp);
+        }
+
         // ---- Biểu tượng server (favicon) ----
         if (r.faviconBase64 != null) {
             try {
@@ -238,6 +254,25 @@ public final class ResultRenderer {
                 // favicon hỏng: bỏ qua
             }
         }
+    }
+
+    /** Gộp tên plugin thành một chuỗi hiển thị (giới hạn độ dài). */
+    public static String joinPlugins(List<String> plugins) {
+        if (plugins == null || plugins.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < plugins.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(plugins.get(i));
+        }
+        String s = sb.toString();
+        if (s.length() > 220) {
+            s = s.substring(0, 219) + "…";
+        }
+        return s;
     }
 
     private static void renderOffline(Context c, LinearLayout card, CheckResult r) {
@@ -285,6 +320,7 @@ public final class ResultRenderer {
     /** Dựng hàng rút gọn cho lịch sử. */
     public static View renderHistoryRow(Context c, String host, int port, String motdPlain,
                                        String version, int online, int max, boolean up, long timeMs,
+                                       String plugins,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
         LinearLayout row = Ui.row(c);
         row.setBackground(Ui.rounded(Ui.SURFACE, 12, c));
@@ -318,7 +354,20 @@ public final class ResultRenderer {
         subView.setSingleLine(true);
         subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(subView);
+        if (up && plugins != null && plugins.trim().length() > 0) {
+            TextView pluginView = Ui.text(c, "🧩 " + plugins, 11, Ui.TEXT_FAINT);
+            pluginView.setSingleLine(true);
+            pluginView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(pluginView);
+        }
         row.addView(col);
+
+        // Icon sao chép nhanh IP
+        TextView copyBtn = Ui.copyIconButton(c, host, port);
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        copyLp.rightMargin = Ui.dp(c, 8);
+        row.addView(copyBtn, copyLp);
 
         LinearLayout right = Ui.column(c);
         right.setGravity(Gravity.END);

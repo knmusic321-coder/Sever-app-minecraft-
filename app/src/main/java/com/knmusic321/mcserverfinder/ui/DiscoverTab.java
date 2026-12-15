@@ -454,15 +454,7 @@ public final class DiscoverTab {
         });
         card.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) {
-                try {
-                    ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        String addr = r.host + (r.port != 25565 ? ":" + r.port : "");
-                        cm.setPrimaryClip(ClipData.newPlainText("server", addr));
-                        Toast.makeText(activity, "Đã sao chép: " + addr, Toast.LENGTH_SHORT).show();
-                    }
-                } catch (Throwable ignored) {
-                }
+                Ui.copyToClipboard(activity, "server", Ui.addressOf(r.host, r.port));
                 return true;
             }
         });

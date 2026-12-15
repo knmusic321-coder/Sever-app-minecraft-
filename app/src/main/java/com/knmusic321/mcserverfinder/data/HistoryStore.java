@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.MotdFormatter;
+import com.knmusic321.mcserverfinder.core.Plugins;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,6 +29,13 @@ public final class HistoryStore {
         public int playersMax;
         public boolean online;
         public long timeMs;
+        /** Danh sách plugin/mod đã gộp ("forge 47.2, luckperms 5.4") — rỗng nếu server không công bố. */
+        public String plugins = "";
+
+        /** Có người chơi online không (nhóm "Có người chơi"). */
+        public boolean hasPlayers() {
+            return online && playersOnline > 0;
+        }
     }
 
     private final SharedPreferences prefs;
@@ -55,6 +63,7 @@ public final class HistoryStore {
                 e.playersMax = o.optInt("max", 0);
                 e.online = o.optBoolean("up", false);
                 e.timeMs = o.optLong("time", 0L);
+                e.plugins = o.optString("plugins", "");
                 if (e.host.length() > 0) {
                     out.add(e);
                 }
@@ -82,6 +91,7 @@ public final class HistoryStore {
         e.playersMax = r.online ? r.playersMax : 0;
         e.online = r.online;
         e.timeMs = System.currentTimeMillis();
+        e.plugins = r.plugins == null ? "" : Plugins.join(r.plugins);
         // Xóa mục cũ trùng host:port rồi thêm lên đầu
         List<Entry> next = new ArrayList<Entry>();
         next.add(e);
@@ -95,6 +105,49 @@ public final class HistoryStore {
             }
         }
         save(next);
+    }
+
+    /**
+     * RELOAD: cập nhật thông tin một server đã có trong lịch sử (online, người chơi, phiên bản,
+     * MOTD, plugin, thời gian) mà KHÔNG xóa bất kỳ mục nào. Nếu host:port chưa có thì thêm mới.
+     */
+    public synchronized void update(CheckResult r) {
+        if (r == null || r.host == null) {
+            return;
+        }
+        List<Entry> entries = list();
+        boolean found = false;
+        for (int i = 0; i < entries.size(); i++) {
+            Entry old = entries.get(i);
+            if (old.host.equalsIgnoreCase(r.host) && old.port == (r.port > 0 ? r.port : 25565)) {
+                String motdPlain = MotdFormatter.strip(r.motdLegacy);
+                if (motdPlain.length() > 80) {
+                    motdPlain = motdPlain.substring(0, 80) + "…";
+                }
+                old.motdPlain = r.online ? motdPlain : old.motdPlain;
+                old.versionName = r.online && r.versionName != null && r.versionName.length() > 0
+                        ? r.versionName : old.versionName;
+                old.playersOnline = r.online ? r.playersOnline : 0;
+                old.playersMax = r.online ? r.playersMax : 0;
+                old.online = r.online;
+                if (r.online && r.plugins != null && !r.plugins.isEmpty()) {
+                    old.plugins = Plugins.join(r.plugins);
+                }
+                old.timeMs = System.currentTimeMillis();
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            save(entries);
+        } else {
+            add(r);
+        }
+    }
+
+    /** Đọc nhanh số lượng mục đã lưu. */
+    public synchronized int count() {
+        return list().size();
     }
 
     public synchronized void remove(String host, int port) {
@@ -128,6 +181,9 @@ public final class HistoryStore {
                 o.put("max", e.playersMax);
                 o.put("up", e.online);
                 o.put("time", e.timeMs);
+                if (e.plugins != null && e.plugins.length() > 0) {
+                    o.put("plugins", e.plugins);
+                }
                 arr.put(o);
             }
             prefs.edit().putString(KEY, arr.toString()).apply();

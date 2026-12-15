@@ -64,6 +64,10 @@ public final class StatusJson {
             }
         }
         r.motdLegacy = descriptionToLegacy(m.get("description"));
+        List<String> plugins = Plugins.extract(m);
+        for (int i = 0; i < plugins.size(); i++) {
+            r.plugins.add(plugins.get(i));
+        }
         String favicon = Json.string(m.get("favicon"));
         if (favicon != null && favicon.startsWith("data:image/png;base64,")) {
             String b64 = favicon.substring("data:image/png;base64,".length()).trim();

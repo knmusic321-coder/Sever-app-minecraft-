@@ -46,4 +46,7 @@ public final class CheckResult {
 
     /** Nguồn phát hiện (ví dụ "LAN", "Open to LAN", "Công cộng", "Máy này"), rỗng nếu kiểm tra thủ công. */
     public String source = "";
+
+    /** Tên plugin/mod mà server công bố (từ trường JSON plugins/modinfo), có thể rỗng. */
+    public final List<String> plugins = new ArrayList<String>();
 }
