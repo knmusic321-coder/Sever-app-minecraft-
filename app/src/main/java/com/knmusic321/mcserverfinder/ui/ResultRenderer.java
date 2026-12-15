@@ -53,14 +53,36 @@ public final class ResultRenderer {
         LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         head.addView(hostView, hostLp);
 
-        TextView badge = Ui.text(c, r.online ? "ONLINE" : "OFFLINE", 11,
-                r.online ? Ui.ONLINE : Ui.OFFLINE, true);
+        String badgeText;
+        int badgeColor;
+        int badgeBg;
+        if (!r.online) {
+            badgeText = "OFFLINE";
+            badgeColor = Ui.OFFLINE;
+            badgeBg = 0x22E57373;
+        } else if (r.playersOnline > 0) {
+            badgeText = "CÓ NGƯỜI CHƠI";
+            badgeColor = Ui.ONLINE;
+            badgeBg = 0x223BA55D;
+        } else {
+            badgeText = "HOẠT ĐỘNG";
+            badgeColor = Ui.INFO;
+            badgeBg = 0x2264B5F6;
+        }
+        TextView badge = Ui.text(c, badgeText, 10, badgeColor, true);
         badge.setPadding(Ui.dp(c, 8), Ui.dp(c, 3), Ui.dp(c, 8), Ui.dp(c, 3));
-        badge.setBackground(Ui.roundedStroke(r.online ? 0x223BA55D : 0x22E57373,
-                r.online ? Ui.ONLINE : Ui.OFFLINE, 20, 1, c));
+        badge.setBackground(Ui.roundedStroke(badgeBg, badgeColor, 20, 1, c));
         head.addView(badge);
 
         card.addView(head);
+
+        if (r.source != null && r.source.length() > 0) {
+            TextView srcView = Ui.text(c, "Nguồn: " + r.source, 11, Ui.TEXT_DIM);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.dp(c, 6);
+            card.addView(srcView, slp);
+        }
 
         if (r.online) {
             renderOnline(c, card, r);

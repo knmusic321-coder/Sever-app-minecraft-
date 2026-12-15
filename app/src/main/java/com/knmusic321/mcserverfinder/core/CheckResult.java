@@ -43,4 +43,7 @@ public final class CheckResult {
     public int latencyMs;
     /** Tổng thời gian kiểm tra (ms). */
     public long totalMs;
+
+    /** Nguồn phát hiện (ví dụ "LAN", "Open to LAN", "Công cộng", "Máy này"), rỗng nếu kiểm tra thủ công. */
+    public String source = "";
 }

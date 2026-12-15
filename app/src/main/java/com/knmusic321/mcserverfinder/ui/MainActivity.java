@@ -12,16 +12,23 @@ import android.widget.TextView;
 
 import com.knmusic321.mcserverfinder.data.HistoryStore;
 
-/** Màn hình chính với 5 tab: Kiểm tra, Quét LAN, Thế giới LAN, Quét cổng, Lịch sử. */
+/**
+ * Màn hình chính với 5 tab:
+ *  - Dò tìm: tự động quét LAN + Open to LAN + máy này + server công cộng (mặc định, không cần nhập IP)
+ *  - Quét mạng: quét dải mạng/cổng tùy chọn
+ *  - Quét cổng: quét một dải cổng trên máy
+ *  - Nhập tay: kiểm tra một địa chỉ do người dùng nhập
+ *  - Lịch sử
+ */
 public final class MainActivity extends Activity {
 
     private static final String STATE_TAB = "tab";
 
     private HistoryStore history;
-    private CheckTab checkTab;
+    private DiscoverTab discoverTab;
     private ScanTab scanTab;
-    private LanWorldTab lanWorldTab;
     private PortTab portTab;
+    private CheckTab checkTab;
     private HistoryTab historyTab;
     private TabDef[] tabs;
     private FrameLayout content;
@@ -29,11 +36,9 @@ public final class MainActivity extends Activity {
     private int current = 0;
 
     private static final class TabDef {
-        final String label;
         final String shortLabel;
 
-        TabDef(String label, String shortLabel) {
-            this.label = label;
+        TabDef(String shortLabel) {
             this.shortLabel = shortLabel;
         }
     }
@@ -42,17 +47,17 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         history = new HistoryStore(this);
-        checkTab = new CheckTab(this);
+        discoverTab = new DiscoverTab(this);
         scanTab = new ScanTab(this);
-        lanWorldTab = new LanWorldTab(this);
         portTab = new PortTab(this);
+        checkTab = new CheckTab(this);
         historyTab = new HistoryTab(this);
         tabs = new TabDef[] {
-                new TabDef("Kiểm tra", "Kiểm tra"),
-                new TabDef("Quét LAN", "LAN"),
-                new TabDef("Thế giới LAN", "LAN World"),
-                new TabDef("Cổng", "Cổng"),
-                new TabDef("Lịch sử", "Lịch sử")
+                new TabDef("Dò tìm"),
+                new TabDef("Quét mạng"),
+                new TabDef("Quét cổng"),
+                new TabDef("Nhập tay"),
+                new TabDef("Lịch sử")
         };
 
         LinearLayout root = Ui.column(this);
@@ -93,7 +98,7 @@ public final class MainActivity extends Activity {
             v.setTextSize(11);
             v.setGravity(Gravity.CENTER);
             v.setTypeface(Typeface.DEFAULT_BOLD);
-            v.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+            v.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
             v.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View view) {
                     selectTab(idx);
@@ -125,13 +130,13 @@ public final class MainActivity extends Activity {
     private View viewFor(int index) {
         switch (index) {
             case 0:
-                return checkTab.getView();
+                return discoverTab.getView();
             case 1:
                 return scanTab.getView();
             case 2:
-                return lanWorldTab.getView();
-            case 3:
                 return portTab.getView();
+            case 3:
+                return checkTab.getView();
             default:
                 return historyTab.getView();
         }
@@ -160,9 +165,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Chuyển sang tab Kiểm tra và tự động kiểm tra địa chỉ. */
+    /** Chuyển sang tab Nhập tay và tự động kiểm tra địa chỉ. */
     public void openCheckWithAddress(String address) {
-        selectTab(0);
+        selectTab(3);
         checkTab.setAddressAndCheck(address);
     }
 }
