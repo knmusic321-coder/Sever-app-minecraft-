@@ -18,6 +18,11 @@ public final class SubnetScanner {
         void onFound(CheckResult result);
     }
 
+    /** Nhận thông báo cho TỪNG đích (host:port) vừa kiểm tra xong — dùng để ghi log tiến độ. */
+    public interface ProbeListener {
+        void onProbe(String host, int port, CheckResult result, int done, int total);
+    }
+
     private SubnetScanner() {
     }
 
@@ -33,6 +38,16 @@ public final class SubnetScanner {
     public static List<CheckResult> scan(final List<String> hosts, final List<Integer> ports,
                                          int threads, final int timeoutMs,
                                          final AtomicBoolean cancelled, final Callback callback) {
+        return scan(hosts, ports, threads, timeoutMs, cancelled, callback, null);
+    }
+
+    /**
+     * Quét các IP với các cổng cho trước, có thể nhận log cho từng đích qua {@link ProbeListener}.
+     */
+    public static List<CheckResult> scan(final List<String> hosts, final List<Integer> ports,
+                                         int threads, final int timeoutMs,
+                                         final AtomicBoolean cancelled, final Callback callback,
+                                         final ProbeListener probeListener) {
         final List<CheckResult> found = new ArrayList<CheckResult>();
         final List<String> targets = new ArrayList<String>();
         for (int i = 0; i < hosts.size(); i++) {
@@ -85,6 +100,12 @@ public final class SubnetScanner {
                             }
                         }
                         int d = done.incrementAndGet();
+                        if (probeListener != null) {
+                            try {
+                                probeListener.onProbe(host, port, r, d, total);
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         if (callback != null) {
                             try {
                                 callback.onProgress(d, total, foundCount.get());

@@ -3,7 +3,7 @@ package com.knmusic321.mcserverfinder.ui;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.view.Gravity;
+import android.graphics.Typeface;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -12,15 +12,15 @@ import android.widget.Toast;
 
 import com.knmusic321.mcserverfinder.core.AutoDiscovery;
 import com.knmusic321.mcserverfinder.core.CheckResult;
-import com.knmusic321.mcserverfinder.core.PopularServers;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Tab chính: TỰ ĐỘNG dò tìm server Minecraft Java trên mạng LAN, thế giới Open to LAN,
- * máy này và danh sách server công cộng nổi tiếng — không cần nhập IP thủ công.
+ * Tab chính: TỰ ĐỘNG dò tìm server Minecraft Java trên mạng LAN, thế giới Open to LAN
+ * và máy này — không cần nhập IP thủ công. Mỗi vòng quét tự đổi bộ cổng và đảo thứ tự IP,
+ * đồng thời hiển thị LOG tiến độ từng IP:port đang kiểm tra.
  */
 public final class DiscoverTab {
 
@@ -31,13 +31,21 @@ public final class DiscoverTab {
     private final TextView status;
     private final LinearLayout progressWrap;
     private final View progressFill;
+    private final TextView logHeader;
+    private final TextView logToggle;
+    private final ScrollView logScroll;
+    private final TextView logView;
     private final LinearLayout resultArea;
     private final TextView summaryView;
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final List<CheckResult> liveFound = new ArrayList<CheckResult>();
     private boolean busy = false;
-    private boolean hasRun = false;
+    private boolean logVisible = true;
+
+    private final StringBuffer logBuffer = new StringBuffer();
+    private final AtomicBoolean logFlushScheduled = new AtomicBoolean(false);
+    private volatile int probeCount = 0;
 
     public DiscoverTab(MainActivity activity) {
         this.activity = activity;
@@ -52,8 +60,10 @@ public final class DiscoverTab {
 
         root.addView(Ui.text(c, "Dò tìm server", 20, Ui.TEXT, true));
         TextView hint = Ui.text(c,
-                "Tự động quét mạng LAN, thế giới \"Open to LAN\", máy này và các server công cộng nổi tiếng "
-                        + "để tìm server Minecraft Java đang hoạt động hoặc đang có người chơi. Không cần nhập IP.",
+                "Tự động quét mạng LAN, thế giới \"Open to LAN\" và máy này để tìm server Minecraft Java đang hoạt động "
+                        + "hoặc đang có người chơi. Không cần nhập IP.\n"
+                        + "Mỗi vòng quét tự động ĐỔI BỘ CỔNG (cổng phổ biến → cổng ngẫu nhiên 1024–65534) và ĐẢO THỨ TỰ IP; "
+                        + "log bên dưới ghi lại từng IP:port đã kiểm tra.",
                 13, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -95,6 +105,43 @@ public final class DiscoverTab {
         progressWrap.addView(progressFill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
         progressWrap.setVisibility(View.GONE);
 
+        // ---- Khung LOG tiến độ ----
+        LinearLayout logHeadRow = Ui.row(c);
+        LinearLayout.LayoutParams lhrLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lhrLp.topMargin = Ui.dp(c, 14);
+        root.addView(logHeadRow, lhrLp);
+        logHeader = Ui.text(c, "LOG TIẾN ĐỘ", 12, Ui.TEXT_DIM, true);
+        LinearLayout.LayoutParams lhLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        logHeadRow.addView(logHeader, lhLp);
+        logToggle = Ui.text(c, "Ẩn log", 12, Ui.INFO, true);
+        logToggle.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
+        logToggle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                logVisible = !logVisible;
+                logScroll.setVisibility(logVisible ? View.VISIBLE : View.GONE);
+                logToggle.setText(logVisible ? "Ẩn log" : "Hiện log");
+            }
+        });
+        logHeadRow.addView(logToggle);
+
+        logScroll = new ScrollView(c);
+        logScroll.setBackground(Ui.roundedStroke(0xFF0B1016, Ui.STROKE, 10, 1, c));
+        logScroll.setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8));
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 190));
+        lsLp.topMargin = Ui.dp(c, 6);
+        root.addView(logScroll, lsLp);
+        logView = new TextView(c);
+        logView.setText("");
+        logView.setTextSize(10);
+        logView.setTextColor(0xFF9FD8B0);
+        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setLineSpacing(Ui.dp(c, 1), 1f);
+        logScroll.addView(logView);
+        logView.setText("(log sẽ hiện ở đây khi bắt đầu dò tìm: từng giai đoạn và từng IP:port đã kiểm tra)");
+
         summaryView = Ui.text(c, "", 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -105,8 +152,9 @@ public final class DiscoverTab {
         root.addView(resultArea);
 
         TextView note = Ui.text(c,
-                "Nguồn dò tìm: thế giới Open to LAN (multicast) • máy này (127.0.0.1) • mạng Wi-Fi hiện tại (/24, cổng 25565-25570) • "
-                        + PopularServers.count() + " server công cộng nổi tiếng.\n"
+                "Nguồn dò tìm: thế giới Open to LAN (multicast 224.0.2.60:4445) • máy này (127.0.0.1: cổng phổ biến + cổng ngẫu nhiên) • "
+                        + "mạng Wi-Fi hiện tại (/24, mỗi vòng đổi bộ cổng và đảo thứ tự IP).\n"
+                        + "Không dùng danh sách server cố định nào.\n"
                         + "Chạm vào kết quả để xem chi tiết/kiểm tra lại • chạm giữ để sao chép địa chỉ.",
                 11, Ui.TEXT_FAINT);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
@@ -119,15 +167,68 @@ public final class DiscoverTab {
         return scroll;
     }
 
+    // ---------------- LOG ----------------
+
+    /** Ghi một dòng log (gọi được từ bất kỳ luồng nào); gom lại và cập nhật UI tối đa ~7 lần/giây. */
+    private void appendLog(String line) {
+        if (line == null) {
+            return;
+        }
+        synchronized (logBuffer) {
+            if (logBuffer.length() > 0) {
+                logBuffer.append('\n');
+            }
+            logBuffer.append(line);
+            // giới hạn bộ nhớ: cắt bớt phần đầu nếu quá dài
+            if (logBuffer.length() > 160000) {
+                int cut = logBuffer.indexOf("\n", logBuffer.length() - 120000);
+                if (cut > 0) {
+                    logBuffer.delete(0, cut + 1);
+                }
+            }
+        }
+        if (logFlushScheduled.compareAndSet(false, true)) {
+            Async.main(new Runnable() {
+                public void run() {
+                    logFlushScheduled.set(false);
+                    flushLog();
+                }
+            });
+        }
+    }
+
+    private void flushLog() {
+        String text;
+        synchronized (logBuffer) {
+            text = logBuffer.toString();
+        }
+        logView.setText(text);
+        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra " + probeCount + " đích");
+        if (logVisible) {
+            logScroll.post(new Runnable() {
+                public void run() {
+                    logScroll.fullScroll(View.FOCUS_DOWN);
+                }
+            });
+        }
+    }
+
+    // ---------------- DÒ TÌM ----------------
+
     private void startDiscovery() {
         if (busy) {
             return;
         }
         final Context c = activity;
         busy = true;
-        hasRun = true;
         cancelled.set(false);
+        probeCount = 0;
         liveFound.clear();
+        synchronized (logBuffer) {
+            logBuffer.setLength(0);
+        }
+        logView.setText("(đang chuẩn bị...)");
+        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra 0 đích");
         startButton.setText("ĐANG DÒ TÌM... (chạm để hủy)");
         startButton.setBackground(Ui.rounded(Ui.SURFACE_2, 12, c));
         resultArea.removeAllViews();
@@ -141,12 +242,14 @@ public final class DiscoverTab {
         opts.scanLanWorlds = true;
         opts.scanLocalhost = true;
         opts.scanLocalNetwork = true;
-        opts.scanPopular = true;
         opts.lanListenMs = 4000;
-        opts.localTimeoutMs = 300;
+        opts.localTimeoutMs = 250;
         opts.localhostTimeoutMs = 400;
-        opts.popularTimeoutMs = 3500;
-        opts.threads = 64;
+        opts.extraTimeoutMs = 2500;
+        opts.threads = 96;
+        opts.lanRandomRounds = 1;
+        opts.lanRandomPorts = 6;
+        opts.localhostRandomPorts = 8;
 
         Async.io(new Runnable() {
             public void run() {
@@ -168,6 +271,7 @@ public final class DiscoverTab {
                         private long lastUi = 0;
 
                         public void onStage(final String stage) {
+                            appendLog("▶ " + stage);
                             Async.main(new Runnable() {
                                 public void run() {
                                     status.setText(stage);
@@ -176,8 +280,9 @@ public final class DiscoverTab {
                         }
 
                         public void onProgress(final int done, final int total) {
+                            probeCount = done;
                             long now = System.currentTimeMillis();
-                            if (now - lastUi < 150 && done < total) {
+                            if (now - lastUi < 140 && done < total) {
                                 return;
                             }
                             lastUi = now;
@@ -191,6 +296,10 @@ public final class DiscoverTab {
                             });
                         }
 
+                        public void onLog(String line) {
+                            appendLog(line);
+                        }
+
                         public void onFound(final CheckResult r) {
                             Async.main(new Runnable() {
                                 public void run() {
@@ -201,10 +310,23 @@ public final class DiscoverTab {
                         }
 
                         public void onDone(List<CheckResult> sorted, int totalChecked) {
+                            int online = 0;
+                            int players = 0;
+                            for (int i = 0; i < sorted.size(); i++) {
+                                if (sorted.get(i).online) {
+                                    online++;
+                                    if (sorted.get(i).playersOnline > 0) {
+                                        players++;
+                                    }
+                                }
+                            }
+                            appendLog("■ Kết thúc: đã kiểm tra " + totalChecked + " đích · " + online
+                                    + " server online · " + players + " server có người chơi");
                         }
                     });
                 } catch (Throwable t) {
                     all = new ArrayList<CheckResult>();
+                    appendLog("! Lỗi khi dò tìm: " + t);
                 } finally {
                     if (lock != null) {
                         try {
@@ -222,6 +344,7 @@ public final class DiscoverTab {
                         startButton.setText("BẮT ĐẦU DÒ TÌM TỰ ĐỘNG");
                         startButton.setBackground(Ui.rounded(Ui.ACCENT, 12, c));
                         progressWrap.setVisibility(View.GONE);
+                        flushLog();
                         renderResults(results, secs, wasCancelled);
                         for (int i = 0; i < results.size(); i++) {
                             if (results.get(i).online) {

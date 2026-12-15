@@ -1,12 +1,15 @@
 package com.knmusic321.mcserverfinder.core;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -17,12 +20,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Dò tìm server Minecraft Java tự động, không cần người dùng nhập địa chỉ IP.
  *
- * Các nguồn dò tìm:
+ * Các nguồn dò tìm (không dùng danh sách server cố định nào):
  *  1. Thế giới "Open to LAN" qua multicast 224.0.2.60:4445.
- *  2. Máy này (127.0.0.1) trên các cổng Minecraft phổ biến.
- *  3. Mạng LAN hiện tại (/24) trên các cổng phổ biến.
- *  4. Danh sách server công cộng nổi tiếng ({@link PopularServers}).
- *  5. Danh sách địa chỉ bổ sung (extraHosts) — dùng cho kiểm thử hoặc tùy chỉnh.
+ *  2. Máy này (127.0.0.1): cổng phổ biến + cổng ngẫu nhiên.
+ *  3. Mạng LAN hiện tại (/24 của từng interface): quét NHIỀU VÒNG — mỗi vòng tự động
+ *     đổi bộ cổng (vòng đầu: cổng phổ biến; vòng sau: cổng ngẫu nhiên trong 1024–65534)
+ *     và đảo thứ tự danh sách IP.
+ *  4. Danh sách địa chỉ bổ sung (extraHosts) — dùng cho kiểm thử hoặc tùy chỉnh.
+ *
+ * Trong lúc quét, {@link Listener#onLog(String)} nhận một dòng log cho từng đích
+ * (host:port) vừa kiểm tra để xem tiến độ và các IP server.
  *
  * Kết quả được gộp, loại trùng và sắp xếp theo nhóm:
  *  - {@link #CATEGORY_PLAYERS}: đang online và CÓ người chơi
@@ -38,17 +45,20 @@ public final class AutoDiscovery {
     /** Không kết nối được / không phải server Minecraft. */
     public static final int CATEGORY_OFFLINE = 2;
 
-    /** Các cổng Minecraft phổ biến để quét trong mạng LAN. */
+    /** Cổng Minecraft phổ biến để quét trong mạng LAN (vòng 1). */
     public static final int[] LAN_PORTS = new int[] {25565, 25566, 25567, 25568, 25569, 25570};
 
-    /** Các cổng kiểm tra trên chính máy (localhost). */
+    /** Các cổng phổ biến kiểm tra trên chính máy (localhost). */
     public static final int[] LOCALHOST_PORTS = new int[] {
             25565, 25566, 25567, 25568, 25569, 25570, 25571, 25572, 25573, 25574, 25575};
+
+    /** Dải cổng ngẫu nhiên tối thiểu / tối đa (Minecraft LAN mở cổng ngẫu nhiên trong dải này). */
+    public static final int RANDOM_PORT_MIN = 1024;
+    public static final int RANDOM_PORT_MAX = 65534;
 
     public static final String SOURCE_LAN = "LAN";
     public static final String SOURCE_LAN_WORLD = "Open to LAN";
     public static final String SOURCE_LOCALHOST = "Máy này";
-    public static final String SOURCE_POPULAR = "Công cộng";
     public static final String SOURCE_EXTRA = "Tùy chỉnh";
 
     public interface Listener {
@@ -57,6 +67,9 @@ public final class AutoDiscovery {
 
         /** Tiến độ trong giai đoạn hiện tại. */
         void onProgress(int done, int total);
+
+        /** Một dòng log cho từng đích vừa kiểm tra / sự kiện (tiếng Việt). */
+        void onLog(String line);
 
         /** Phát hiện một server ONLINE (streaming ngay khi tìm thấy). */
         void onFound(CheckResult result);
@@ -69,13 +82,33 @@ public final class AutoDiscovery {
         public boolean scanLanWorlds = true;
         public boolean scanLocalhost = true;
         public boolean scanLocalNetwork = true;
-        public boolean scanPopular = true;
         public List<String> extraHosts = new ArrayList<String>();
         public int lanListenMs = 4000;
-        public int localTimeoutMs = 300;
+        public int localTimeoutMs = 250;
         public int localhostTimeoutMs = 400;
-        public int popularTimeoutMs = 3500;
-        public int threads = 64;
+        public int extraTimeoutMs = 2000;
+        public int threads = 96;
+        /** Số vòng quét thêm trên mạng LAN với cổng ngẫu nhiên (mỗi vòng đổi cổng + đảo IP). */
+        public int lanRandomRounds = 1;
+        /** Số cổng ngẫu nhiên mỗi host trong mỗi vòng quét thêm. */
+        public int lanRandomPorts = 6;
+        /** Số cổng ngẫu nhiên kiểm tra thêm trên 127.0.0.1. */
+        public int localhostRandomPorts = 8;
+        /** Hạt giống sinh cổng/đảo IP; 0 = tự sinh theo thời gian mỗi lần quét. */
+        public long randomSeed = 0L;
+    }
+
+    /** Kế hoạch một vòng quét LAN: danh sách IP (đã đảo thứ tự) và bộ cổng của vòng đó. */
+    public static final class RoundPlan {
+        public final List<String> hosts;
+        public final List<Integer> ports;
+        public final boolean commonPorts;
+
+        public RoundPlan(List<String> hosts, List<Integer> ports, boolean commonPorts) {
+            this.hosts = hosts;
+            this.ports = ports;
+            this.commonPorts = commonPorts;
+        }
     }
 
     private AutoDiscovery() {
@@ -93,6 +126,70 @@ public final class AutoDiscovery {
     public static String keyOf(CheckResult r) {
         String host = r.host == null ? "" : r.host.toLowerCase(Locale.ROOT);
         return host + ":" + r.port;
+    }
+
+    /** Đổi mảng cổng cố định thành danh sách. */
+    public static List<Integer> toPortList(int[] ports) {
+        List<Integer> out = new ArrayList<Integer>(ports.length);
+        for (int i = 0; i < ports.length; i++) {
+            out.add(Integer.valueOf(ports[i]));
+        }
+        return out;
+    }
+
+    /**
+     * Sinh {@code count} cổng ngẫu nhiên (không trùng nhau) trong dải
+     * {@link #RANDOM_PORT_MIN}–{@link #RANDOM_PORT_MAX}, bỏ qua các cổng trong {@code exclude}.
+     */
+    public static List<Integer> randomPorts(Random rng, int count, Collection<Integer> exclude) {
+        List<Integer> out = new ArrayList<Integer>();
+        if (count <= 0 || rng == null) {
+            return out;
+        }
+        LinkedHashSet<Integer> set = new LinkedHashSet<Integer>();
+        int guard = 0;
+        int span = RANDOM_PORT_MAX - RANDOM_PORT_MIN + 1;
+        while (set.size() < count && guard < count * 50) {
+            guard++;
+            int p = RANDOM_PORT_MIN + rng.nextInt(span);
+            if (exclude != null && exclude.contains(Integer.valueOf(p))) {
+                continue;
+            }
+            set.add(Integer.valueOf(p));
+        }
+        out.addAll(set);
+        return out;
+    }
+
+    /** Bản sao danh sách đã được đảo thứ tự ngẫu nhiên. */
+    public static List<String> shuffled(List<String> hosts, Random rng) {
+        List<String> copy = new ArrayList<String>(hosts == null ? new ArrayList<String>() : hosts);
+        if (rng != null) {
+            Collections.shuffle(copy, rng);
+        }
+        return copy;
+    }
+
+    /**
+     * Lập kế hoạch các vòng quét LAN:
+     *  - Vòng 0: cổng phổ biến ({@code commonPorts}), thứ tự IP đảo ngẫu nhiên.
+     *  - Mỗi vòng sau: một bộ cổng ngẫu nhiên mới ({@code randomPortsPerHost} cổng, khác vòng trước
+     *    và khác cổng phổ biến) + thứ tự IP đảo lại.
+     */
+    public static List<RoundPlan> planRounds(List<String> hosts, List<Integer> commonPorts,
+                                             int extraRounds, int randomPortsPerHost, Random rng) {
+        List<RoundPlan> out = new ArrayList<RoundPlan>();
+        List<String> base = hosts == null ? new ArrayList<String>() : hosts;
+        List<Integer> common = commonPorts == null ? new ArrayList<Integer>() : new ArrayList<Integer>(commonPorts);
+        out.add(new RoundPlan(shuffled(base, rng), new ArrayList<Integer>(common), true));
+
+        List<Integer> used = new ArrayList<Integer>(common);
+        for (int r = 0; r < extraRounds && randomPortsPerHost > 0; r++) {
+            List<Integer> ports = randomPorts(rng, randomPortsPerHost, used);
+            used.addAll(ports);
+            out.add(new RoundPlan(shuffled(base, rng), ports, false));
+        }
+        return out;
     }
 
     /** Gộp các kết quả trùng host:port và sắp xếp: có người chơi → hoạt động → offline. */
@@ -146,6 +243,48 @@ public final class AutoDiscovery {
         return false;
     }
 
+    /** Một dòng log cho kết quả kiểm tra một đích (host:port). */
+    public static String formatProbeLog(int done, int total, CheckResult r) {
+        StringBuilder sb = new StringBuilder();
+        sb.append('[').append(done).append('/').append(total).append("] ");
+        sb.append(r.host).append(':').append(r.port).append("  ");
+        if (r.online) {
+            sb.append("✔ ONLINE");
+            sb.append(" · ").append(r.playersOnline).append('/').append(r.playersMax).append(" người chơi");
+            sb.append(" · ").append(r.latencyMs).append("ms");
+            if (r.versionName != null && r.versionName.length() > 0) {
+                sb.append(" · ").append(r.versionName);
+            }
+        } else {
+            sb.append("✘ ").append(shortReason(r));
+        }
+        return sb.toString();
+    }
+
+    /** Rút gọn mô tả lỗi của kết quả thành một cụm ngắn để đưa vào log. */
+    public static String shortReason(CheckResult r) {
+        String e = r == null || r.error == null ? "" : r.error;
+        if (e.length() == 0) {
+            return "không phản hồi";
+        }
+        if (e.indexOf("từ chối") >= 0) {
+            return "kết nối bị từ chối";
+        }
+        if (e.indexOf("thời gian") >= 0) {
+            return "hết thời gian chờ";
+        }
+        if (e.indexOf("đóng") >= 0) {
+            return "kết nối bị đóng";
+        }
+        if (e.indexOf("Không phân giải") >= 0) {
+            return "không phân giải được tên miền";
+        }
+        if (e.indexOf("Không có tuyến") >= 0) {
+            return "không có tuyến tới IP";
+        }
+        return e.length() > 48 ? e.substring(0, 47) + "…" : e;
+    }
+
     /**
      * Chạy toàn bộ quy trình dò tìm tự động. Hàm chặn cho đến khi xong (gọi từ luồng nền).
      *
@@ -156,16 +295,25 @@ public final class AutoDiscovery {
         final AtomicBoolean cancel = cancelled == null ? new AtomicBoolean(false) : cancelled;
         final List<CheckResult> found = Collections.synchronizedList(new ArrayList<CheckResult>());
         final AtomicInteger checked = new AtomicInteger(0);
+        final Random rng = new Random(opts.randomSeed != 0L
+                ? opts.randomSeed : (System.nanoTime() ^ System.currentTimeMillis()));
+        final int stageCount = 4;
 
         // 1. Thế giới Open to LAN (multicast)
         if (opts.scanLanWorlds && !cancel.get()) {
-            stage(listener, "Đang nghe thế giới Open to LAN (multicast 224.0.2.60:4445)...");
+            stage(listener, "1/" + stageCount + " · Nghe thế giới Open to LAN (multicast 224.0.2.60:4445) trong "
+                    + (opts.lanListenMs / 1000) + " giây...");
             List<LanWorldListener.LanWorld> worlds = LanWorldListener.listen(opts.lanListenMs, 500);
+            if (worlds.isEmpty()) {
+                log(listener, "  (không nghe được thông báo Open to LAN nào trong "
+                        + (opts.lanListenMs / 1000) + " giây)");
+            }
             for (int i = 0; i < worlds.size(); i++) {
                 if (cancel.get()) {
                     break;
                 }
                 LanWorldListener.LanWorld w = worlds.get(i);
+                log(listener, "  ↳ Thế giới LAN \"" + w.motd + "\" tại " + w.sourceIp + ":" + w.port);
                 checked.incrementAndGet();
                 CheckResult r = ServerPinger.ping(w.sourceIp, w.port, Math.max(800, opts.localTimeoutMs * 3), null);
                 if (!r.online) {
@@ -179,79 +327,62 @@ public final class AutoDiscovery {
                     r.motdLegacy = w.motd;
                 }
                 r.source = SOURCE_LAN_WORLD;
+                log(listener, formatProbeLog(i + 1, worlds.size(), r));
                 add(found, r, listener);
             }
         }
 
-        // 2. Máy này (localhost)
+        // 2. Máy này (localhost): cổng phổ biến + cổng ngẫu nhiên
         if (opts.scanLocalhost && !cancel.get()) {
-            stage(listener, "Đang kiểm tra server trên máy này (127.0.0.1)...");
+            List<Integer> ports = toPortList(LOCALHOST_PORTS);
+            List<Integer> randomLocal = randomPorts(rng, opts.localhostRandomPorts, ports);
+            ports.addAll(randomLocal);
+            StringBuilder desc = new StringBuilder();
+            for (int i = 0; i < randomLocal.size(); i++) {
+                if (i > 0) {
+                    desc.append(", ");
+                }
+                desc.append(randomLocal.get(i));
+            }
+            stage(listener, "2/" + stageCount + " · Kiểm tra máy này (127.0.0.1) trên " + ports.size()
+                    + " cổng (cổng phổ biến 25565–25575" + (randomLocal.isEmpty() ? "" : " + cổng ngẫu nhiên: " + desc) + ")");
             List<String> hosts = new ArrayList<String>(1);
             hosts.add("127.0.0.1");
-            List<Integer> ports = new ArrayList<Integer>();
-            for (int i = 0; i < LOCALHOST_PORTS.length; i++) {
-                ports.add(Integer.valueOf(LOCALHOST_PORTS[i]));
-            }
-            final int base = checked.get();
-            SubnetScanner.scan(hosts, ports, 16, opts.localhostTimeoutMs, cancel, new SubnetScanner.Callback() {
-                public void onProgress(int done, int total, int foundCount) {
-                    progress(listener, done, total);
-                }
-
-                public void onFound(CheckResult r) {
-                    r.source = SOURCE_LOCALHOST;
-                    add(found, r, listener);
-                }
-            });
+            scanOnePass(hosts, ports, 16, opts.localhostTimeoutMs, cancel, listener, found, SOURCE_LOCALHOST);
             checked.addAndGet(ports.size());
         }
 
-        // 3. Mạng LAN hiện tại
+        // 3. Mạng LAN hiện tại: nhiều vòng, mỗi vòng đổi cổng + đảo thứ tự IP
         if (opts.scanLocalNetwork && !cancel.get()) {
             List<NetInfo.LocalNetwork> nets = NetInfo.localNetworks();
             if (nets.isEmpty()) {
-                stage(listener, "Không phát hiện mạng Wi-Fi/LAN — bỏ qua quét LAN.");
+                stage(listener, "3/" + stageCount + " · Không phát hiện mạng Wi-Fi/LAN — bỏ qua quét LAN.");
+                log(listener, "  (không có interface IPv4 cục bộ nào đang bật)");
             } else {
-                NetInfo.LocalNetwork net = nets.get(0);
-                stage(listener, "Đang quét mạng LAN " + net.cidr24() + " trên " + LAN_PORTS.length + " cổng phổ biến...");
-                List<String> hosts = NetInfo.hostsIn24(net.prefix24);
-                List<Integer> ports = new ArrayList<Integer>();
-                for (int i = 0; i < LAN_PORTS.length; i++) {
-                    ports.add(Integer.valueOf(LAN_PORTS[i]));
+                int maxNets = Math.min(nets.size(), 2);
+                for (int ni = 0; ni < maxNets && !cancel.get(); ni++) {
+                    NetInfo.LocalNetwork net = nets.get(ni);
+                    List<String> hosts = NetInfo.hostsIn24(net.prefix24);
+                    List<Integer> common = toPortList(LAN_PORTS);
+                    List<RoundPlan> plans = planRounds(hosts, common, opts.lanRandomRounds, opts.lanRandomPorts, rng);
+                    for (int ri = 0; ri < plans.size() && !cancel.get(); ri++) {
+                        RoundPlan plan = plans.get(ri);
+                        String desc = plan.commonPorts
+                                ? "vòng " + (ri + 1) + "/" + plans.size() + ": cổng phổ biến "
+                                + describePorts(plan.ports)
+                                : "vòng " + (ri + 1) + "/" + plans.size() + ": đổi " + plan.ports.size()
+                                + " cổng ngẫu nhiên (" + describePorts(plan.ports) + ") + đảo thứ tự IP";
+                        stage(listener, "3/" + stageCount + " · Quét mạng LAN " + net.cidr24() + " (" + net.ip + ") — "
+                                + desc + " — " + plan.hosts.size() + " IP × " + plan.ports.size() + " cổng");
+                        scanOnePass(plan.hosts, plan.ports, opts.threads, opts.localTimeoutMs, cancel, listener, found, SOURCE_LAN);
+                        checked.addAndGet(plan.hosts.size() * plan.ports.size());
+                    }
                 }
-                SubnetScanner.scan(hosts, ports, opts.threads, opts.localTimeoutMs, cancel, new SubnetScanner.Callback() {
-                    public void onProgress(int done, int total, int foundCount) {
-                        progress(listener, done, total);
-                    }
-
-                    public void onFound(CheckResult r) {
-                        r.source = SOURCE_LAN;
-                        add(found, r, listener);
-                    }
-                });
-                checked.addAndGet(hosts.size() * ports.size());
             }
         }
 
-        // 4. Server công cộng nổi tiếng
-        if (opts.scanPopular && !cancel.get()) {
-            stage(listener, "Đang kiểm tra " + PopularServers.HOSTS.length + " server công cộng nổi tiếng...");
-            final int base = checked.get();
-            final int total = PopularServers.HOSTS.length;
-            final AtomicInteger donePop = new AtomicInteger(0);
-            pingHosts(PopularServers.HOSTS, opts.popularTimeoutMs, 8, cancel, new HostResult() {
-                public void onResult(CheckResult r) {
-                    r.source = SOURCE_POPULAR;
-                    add(found, r, listener);
-                    progress(listener, donePop.incrementAndGet(), total);
-                }
-            });
-            checked.addAndGet(total);
-        }
-
-        // 5. Địa chỉ bổ sung
-        if (!opts.extraHosts.isEmpty() && !cancel.get()) {
-            stage(listener, "Đang kiểm tra " + opts.extraHosts.size() + " địa chỉ bổ sung...");
+        // 4. Địa chỉ bổ sung
+        if (opts.extraHosts != null && !opts.extraHosts.isEmpty() && !cancel.get()) {
             final List<HostPort> targets = new ArrayList<HostPort>();
             for (int i = 0; i < opts.extraHosts.size(); i++) {
                 HostPort hp = HostPort.parse(opts.extraHosts.get(i));
@@ -260,22 +391,26 @@ public final class AutoDiscovery {
                 }
             }
             final int total = targets.size();
+            stage(listener, "4/" + stageCount + " · Kiểm tra " + total + " địa chỉ bổ sung...");
             final AtomicInteger doneExtra = new AtomicInteger(0);
-            int nThreads = Math.max(1, Math.min(8, total));
-            ExecutorService pool = newFixedPool(nThreads, "discover-extra");
+            ExecutorService pool = newFixedPool(Math.max(1, Math.min(8, total)), "discover-extra");
             try {
                 for (int i = 0; i < total; i++) {
                     final HostPort hp = targets.get(i);
                     pool.execute(new Runnable() {
                         public void run() {
+                            CheckResult r;
                             if (cancel.get()) {
-                                return;
+                                r = new CheckResult();
+                                r.host = hp.host;
+                                r.port = hp.explicitPort > 0 ? hp.explicitPort : McProtocol.DEFAULT_PORT;
+                                r.error = "Đã hủy";
+                            } else {
+                                r = ServerPinger.ping(hp.host, hp.explicitPort, opts.extraTimeoutMs, null);
                             }
-                            CheckResult r = ServerPinger.ping(hp.host, hp.explicitPort, opts.popularTimeoutMs, null);
-                            // Địa chỉ không có cổng: nếu ping được thì giữ cổng thực tế (25565/SRV)
                             r.source = SOURCE_EXTRA;
+                            log(listener, formatProbeLog(doneExtra.incrementAndGet(), total, r));
                             add(found, r, listener);
-                            progress(listener, doneExtra.incrementAndGet(), total);
                         }
                     });
                 }
@@ -301,56 +436,35 @@ public final class AutoDiscovery {
         return sorted;
     }
 
-    /** Gọi lại cho từng kết quả khi ping một danh sách host (dùng nội bộ). */
-    private interface HostResult {
-        void onResult(CheckResult r);
+    /** Quét một lượt (hosts × ports) và chuyển log từng đích + kết quả tìm thấy ra listener. */
+    private static void scanOnePass(List<String> hosts, List<Integer> ports, int threads, int timeoutMs,
+                                    final AtomicBoolean cancel, final Listener listener,
+                                    final List<CheckResult> found, final String source) {
+        SubnetScanner.scan(hosts, ports, threads, timeoutMs, cancel, new SubnetScanner.Callback() {
+            public void onProgress(int done, int total, int foundCount) {
+                progress(listener, done, total);
+            }
+
+            public void onFound(CheckResult r) {
+                r.source = source;
+                add(found, r, listener);
+            }
+        }, new SubnetScanner.ProbeListener() {
+            public void onProbe(String host, int port, CheckResult result, int done, int total) {
+                log(listener, formatProbeLog(done, total, result));
+            }
+        });
     }
 
-    private static void pingHosts(String[] hosts, final int timeoutMs, int threads, final AtomicBoolean cancel,
-                                  final HostResult cb) {
-        if (hosts == null || hosts.length == 0) {
-            return;
-        }
-        ExecutorService pool = newFixedPool(Math.max(1, Math.min(threads, hosts.length)), "discover-pop");
-        try {
-            for (int i = 0; i < hosts.length; i++) {
-                final String entry = hosts[i];
-                pool.execute(new Runnable() {
-                    public void run() {
-                        HostPort hp = HostPort.parse(entry);
-                        if (hp == null) {
-                            CheckResult bad = new CheckResult();
-                            bad.host = entry;
-                            bad.port = McProtocol.DEFAULT_PORT;
-                            bad.online = false;
-                            bad.error = "Địa chỉ không hợp lệ";
-                            cb.onResult(bad);
-                            return;
-                        }
-                        if (cancel.get()) {
-                            CheckResult c = new CheckResult();
-                            c.host = hp.host;
-                            c.port = hp.explicitPort > 0 ? hp.explicitPort : McProtocol.DEFAULT_PORT;
-                            c.online = false;
-                            c.error = "Đã hủy";
-                            cb.onResult(c);
-                            return;
-                        }
-                        CheckResult r = ServerPinger.ping(hp.host, hp.explicitPort, timeoutMs, null);
-                        cb.onResult(r);
-                    }
-                });
+    private static String describePorts(List<Integer> ports) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ports.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
             }
-        } finally {
-            pool.shutdown();
+            sb.append(ports.get(i));
         }
-        try {
-            pool.awaitTermination(90, TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        pool.shutdownNow();
-        // Đảm bảo mọi host đều có kết quả dù bị hủy giữa chừng
+        return sb.toString();
     }
 
     private static ExecutorService newFixedPool(int n, final String prefix) {
@@ -387,6 +501,15 @@ public final class AutoDiscovery {
         if (l != null) {
             try {
                 l.onProgress(done, total);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void log(Listener l, String line) {
+        if (l != null) {
+            try {
+                l.onLog(line);
             } catch (Throwable ignored) {
             }
         }
