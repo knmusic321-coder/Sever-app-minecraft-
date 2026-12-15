@@ -12,12 +12,12 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Lưu lịch sử kiểm tra server trong SharedPreferences (tối đa 50 mục). */
+/** Lưu lịch sử kiểm tra server trong SharedPreferences (tối đa 200 mục, tự gộp trùng host:port). */
 public final class HistoryStore {
 
     private static final String PREFS = "mc_finder_history";
     private static final String KEY = "entries";
-    private static final int MAX_ENTRIES = 50;
+    private static final int MAX_ENTRIES = 200;
 
     public static final class Entry {
         public String host;

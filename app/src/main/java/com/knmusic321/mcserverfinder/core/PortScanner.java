@@ -26,21 +26,33 @@ public final class PortScanner {
 
     /**
      * Quét cổng từ {@code startPort} đến {@code endPort} (bao gồm hai đầu) trên host.
-     * Chặn cho đến khi xong hoặc bị hủy.
+     * Chặn cho đến khi xong hoặc bị hủy. KHÔNG giới hạn số cổng (tối đa 1–65535).
      *
      * @return danh sách các server tìm thấy (sắp xếp theo cổng)
      */
     public static List<CheckResult> scan(final String host, int startPort, int endPort,
                                          final int threads, final int timeoutMs,
                                          final AtomicBoolean cancelled, final Callback callback) {
-        final List<CheckResult> found = Collections.synchronizedList(new ArrayList<CheckResult>());
         final List<Integer> ports = new ArrayList<Integer>();
         int a = Math.max(1, Math.min(startPort, endPort));
         int b = Math.min(65535, Math.max(startPort, endPort));
         for (int p = a; p <= b; p++) {
             ports.add(Integer.valueOf(p));
         }
-        final int total = ports.size();
+        return scanPorts(host, ports, threads, timeoutMs, cancelled, callback);
+    }
+
+    /**
+     * Quét một DANH SÁCH cổng bất kỳ trên host (không giới hạn số lượng, tối đa 65535 cổng).
+     * Chặn cho đến khi xong hoặc bị hủy.
+     *
+     * @return danh sách các server tìm thấy (sắp xếp theo cổng)
+     */
+    public static List<CheckResult> scanPorts(final String host, final List<Integer> ports,
+                                              final int threads, final int timeoutMs,
+                                              final AtomicBoolean cancelled, final Callback callback) {
+        final List<CheckResult> found = Collections.synchronizedList(new ArrayList<CheckResult>());
+        final int total = ports == null ? 0 : ports.size();
         if (total == 0) {
             return found;
         }
@@ -88,10 +100,18 @@ public final class PortScanner {
             });
         }
         pool.shutdown();
-        try {
-            pool.awaitTermination(60, TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
+        while (!pool.isTerminated()) {
+            try {
+                if (pool.awaitTermination(1, TimeUnit.SECONDS)) {
+                    break;
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            if (cancelled.get()) {
+                break;
+            }
         }
         pool.shutdownNow();
         synchronized (found) {

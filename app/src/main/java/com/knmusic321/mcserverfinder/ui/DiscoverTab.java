@@ -19,8 +19,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Tab chính: TỰ ĐỘNG dò tìm server Minecraft Java trên mạng LAN, thế giới Open to LAN
- * và máy này — không cần nhập IP thủ công. Mỗi vòng quét tự đổi bộ cổng và đảo thứ tự IP,
- * đồng thời hiển thị LOG tiến độ từng IP:port đang kiểm tra.
+ * và máy này — không cần nhập IP thủ công.
+ *
+ * - Chạy LIÊN TỤC không giới hạn vòng cho đến khi người dùng bấm dừng: mỗi vòng tự đổi
+ *   bộ cổng ngẫu nhiên (1024–65534) và đảo thứ tự IP.
+ * - Đích không online bị BỎ QUA im lặng; LOG chỉ ghi các mốc tiến độ + server ONLINE tìm được.
+ * - Mỗi server ONLINE tìm được được LƯU NGAY vào tab Lịch sử.
  */
 public final class DiscoverTab {
 
@@ -45,7 +49,8 @@ public final class DiscoverTab {
 
     private final StringBuffer logBuffer = new StringBuffer();
     private final AtomicBoolean logFlushScheduled = new AtomicBoolean(false);
-    private volatile int probeCount = 0;
+    private volatile int totalChecked = 0;
+    private volatile int totalFound = 0;
 
     public DiscoverTab(MainActivity activity) {
         this.activity = activity;
@@ -62,8 +67,9 @@ public final class DiscoverTab {
         TextView hint = Ui.text(c,
                 "Tự động quét mạng LAN, thế giới \"Open to LAN\" và máy này để tìm server Minecraft Java đang hoạt động "
                         + "hoặc đang có người chơi. Không cần nhập IP.\n"
-                        + "Mỗi vòng quét tự động ĐỔI BỘ CỔNG (cổng phổ biến → cổng ngẫu nhiên 1024–65534) và ĐẢO THỨ TỰ IP; "
-                        + "log bên dưới ghi lại từng IP:port đã kiểm tra.",
+                        + "Quét LIÊN TỤC không giới hạn vòng: vòng đầu cổng phổ biến, các vòng sau tự ĐỔI BỘ CỔNG ngẫu nhiên "
+                        + "(1024–65534, không lặp) và ĐẢO THỨ TỰ IP. Đích không online được bỏ qua im lặng — log chỉ hiện "
+                        + "tiến độ và các server ONLINE. Server tìm được lưu ngay vào Lịch sử.",
                 13, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -80,7 +86,7 @@ public final class DiscoverTab {
             public void onClick(View v) {
                 if (busy) {
                     cancelled.set(true);
-                    status.setText("Đang hủy...");
+                    status.setText("Đang dừng...");
                 } else {
                     startDiscovery();
                 }
@@ -140,7 +146,7 @@ public final class DiscoverTab {
         logView.setTypeface(Typeface.MONOSPACE);
         logView.setLineSpacing(Ui.dp(c, 1), 1f);
         logScroll.addView(logView);
-        logView.setText("(log sẽ hiện ở đây khi bắt đầu dò tìm: từng giai đoạn và từng IP:port đã kiểm tra)");
+        logView.setText("(log sẽ hiện ở đây khi bắt đầu dò tìm: tiến độ từng vòng và các server ONLINE tìm được)");
 
         summaryView = Ui.text(c, "", 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
@@ -153,8 +159,8 @@ public final class DiscoverTab {
 
         TextView note = Ui.text(c,
                 "Nguồn dò tìm: thế giới Open to LAN (multicast 224.0.2.60:4445) • máy này (127.0.0.1: cổng phổ biến + cổng ngẫu nhiên) • "
-                        + "mạng Wi-Fi hiện tại (/24, mỗi vòng đổi bộ cổng và đảo thứ tự IP).\n"
-                        + "Không dùng danh sách server cố định nào.\n"
+                        + "mạng Wi-Fi hiện tại (/24, quét liên tục — mỗi vòng đổi bộ cổng ngẫu nhiên 1024–65534 và đảo thứ tự IP).\n"
+                        + "Không dùng danh sách server cố định nào. Đích không online bị bỏ qua; server online được lưu ngay vào Lịch sử.\n"
                         + "Chạm vào kết quả để xem chi tiết/kiểm tra lại • chạm giữ để sao chép địa chỉ.",
                 11, Ui.TEXT_FAINT);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
@@ -203,7 +209,7 @@ public final class DiscoverTab {
             text = logBuffer.toString();
         }
         logView.setText(text);
-        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra " + probeCount + " đích");
+        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra " + totalChecked + " đích · " + totalFound + " server online");
         if (logVisible) {
             logScroll.post(new Runnable() {
                 public void run() {
@@ -222,14 +228,15 @@ public final class DiscoverTab {
         final Context c = activity;
         busy = true;
         cancelled.set(false);
-        probeCount = 0;
+        totalChecked = 0;
+        totalFound = 0;
         liveFound.clear();
         synchronized (logBuffer) {
             logBuffer.setLength(0);
         }
         logView.setText("(đang chuẩn bị...)");
-        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra 0 đích");
-        startButton.setText("ĐANG DÒ TÌM... (chạm để hủy)");
+        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra 0 đích · 0 server online");
+        startButton.setText("ĐANG DÒ TÌM LIÊN TỤC... (chạm để DỪNG)");
         startButton.setBackground(Ui.rounded(Ui.SURFACE_2, 12, c));
         resultArea.removeAllViews();
         summaryView.setText("");
@@ -246,10 +253,11 @@ public final class DiscoverTab {
         opts.localTimeoutMs = 250;
         opts.localhostTimeoutMs = 400;
         opts.extraTimeoutMs = 2500;
-        opts.threads = 96;
-        opts.lanRandomRounds = 1;
+        opts.threads = 128;
+        opts.continuous = true;
         opts.lanRandomPorts = 6;
         opts.localhostRandomPorts = 8;
+        opts.relistenEveryRounds = 8;
 
         Async.io(new Runnable() {
             public void run() {
@@ -269,6 +277,7 @@ public final class DiscoverTab {
                 try {
                     all = AutoDiscovery.run(opts, cancelled, new AutoDiscovery.Listener() {
                         private long lastUi = 0;
+                        private long lastProgressLog = 0;
 
                         public void onStage(final String stage) {
                             appendLog("▶ " + stage);
@@ -280,8 +289,11 @@ public final class DiscoverTab {
                         }
 
                         public void onProgress(final int done, final int total) {
-                            probeCount = done;
                             long now = System.currentTimeMillis();
+                            if (now - lastProgressLog >= 2500) {
+                                lastProgressLog = now;
+                                appendLog("   … tiến độ vòng này: " + done + "/" + total + " đích");
+                            }
                             if (now - lastUi < 140 && done < total) {
                                 return;
                             }
@@ -300,7 +312,25 @@ public final class DiscoverTab {
                             appendLog(line);
                         }
 
+                        public void onStats(int checkedTotal, int foundTotal) {
+                            totalChecked = checkedTotal;
+                            totalFound = foundTotal;
+                            Async.main(new Runnable() {
+                                public void run() {
+                                    if (busy) {
+                                        logHeader.setText("LOG TIẾN ĐỘ — đã kiểm tra " + totalChecked
+                                                + " đích · " + totalFound + " server online");
+                                    }
+                                }
+                            });
+                        }
+
                         public void onFound(final CheckResult r) {
+                            // Lưu NGAY vào Lịch sử mọi server dò được (đúng yêu cầu)
+                            try {
+                                activity.getHistory().add(r);
+                            } catch (Throwable ignored) {
+                            }
                             Async.main(new Runnable() {
                                 public void run() {
                                     liveFound.add(r);
@@ -320,7 +350,7 @@ public final class DiscoverTab {
                                     }
                                 }
                             }
-                            appendLog("■ Kết thúc: đã kiểm tra " + totalChecked + " đích · " + online
+                            appendLog("■ Đã dừng: kiểm tra " + totalChecked + " đích · " + online
                                     + " server online · " + players + " server có người chơi");
                         }
                     });
@@ -346,11 +376,6 @@ public final class DiscoverTab {
                         progressWrap.setVisibility(View.GONE);
                         flushLog();
                         renderResults(results, secs, wasCancelled);
-                        for (int i = 0; i < results.size(); i++) {
-                            if (results.get(i).online) {
-                                activity.getHistory().add(results.get(i));
-                            }
-                        }
                     }
                 });
             }
@@ -377,23 +402,20 @@ public final class DiscoverTab {
 
         if (withPlayers.isEmpty() && active.isEmpty()) {
             status.setTextColor(Ui.TEXT_DIM);
-            status.setText((wasCancelled ? "Đã hủy" : "Hoàn tất") + " sau " + secs + " giây — không tìm thấy server Minecraft Java nào đang hoạt động. "
+            status.setText((wasCancelled ? "Đã dừng" : "Hoàn tất") + " sau " + secs + " giây — chưa tìm thấy server Minecraft Java nào đang online. "
                     + "Hãy chắc chắn điện thoại đang cùng mạng Wi-Fi với máy chạy server (nếu là server LAN).");
             summaryView.setText("");
             return;
         }
 
         status.setTextColor(Ui.ONLINE);
-        status.setText((wasCancelled ? "Đã hủy (kết quả tạm thời)" : "Hoàn tất") + " sau " + secs + " giây — "
-                + withPlayers.size() + " server có người chơi, " + active.size() + " server đang hoạt động.");
+        status.setText((wasCancelled ? "Đã dừng (kết quả tạm thời)" : "Hoàn tất") + " sau " + secs + " giây — "
+                + withPlayers.size() + " server có người chơi, " + active.size() + " server đang hoạt động. Đã lưu vào Lịch sử.");
         summaryView.setText("🟢 CÓ NGƯỜI CHƠI: " + withPlayers.size() + "   •   🔵 ĐANG HOẠT ĐỘNG: " + active.size()
-                + "   •   ⚪ KHÔNG PHẢN HỒI: " + offline.size());
+                + "   •   Đã lưu Lịch sử: " + (withPlayers.size() + active.size()));
 
         addSection(c, "🟢 CÓ NGƯỜI CHƠI (" + withPlayers.size() + ")", Ui.ONLINE, withPlayers, false);
         addSection(c, "🔵 ĐANG HOẠT ĐỘNG — chưa có người (" + active.size() + ")", Ui.INFO, active, false);
-        if (!offline.isEmpty()) {
-            addSection(c, "⚪ KHÔNG PHẢN HỒI (" + offline.size() + ")", Ui.TEXT_FAINT, offline, true);
-        }
     }
 
     private void addSection(Context c, String title, int color, List<CheckResult> items, boolean collapsed) {

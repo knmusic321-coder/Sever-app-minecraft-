@@ -1,8 +1,10 @@
 package com.knmusic321.mcserverfinder.ui;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.text.InputType;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -12,10 +14,16 @@ import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.HostPort;
 import com.knmusic321.mcserverfinder.core.PortScanner;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Tab 4: Quét một dải cổng trên một host để tìm server Minecraft. */
+/**
+ * Tab "Quét cổng": quét một dải / danh sách cổng trên một địa chỉ để tìm server Minecraft.
+ * KHÔNG giới hạn số cổng (tối đa toàn bộ 1–65535). Có log tiến độ, chạm để dừng,
+ * và mọi server tìm được lưu ngay vào Lịch sử.
+ */
 public final class PortTab {
 
     private final MainActivity activity;
@@ -25,10 +33,21 @@ public final class PortTab {
     private final EditText rangeInput;
     private final TextView scanButton;
     private final TextView status;
+    private final LinearLayout progressWrap;
+    private final View progressFill;
+    private final TextView logView;
     private final TextView resultTitle;
     private final LinearLayout resultArea;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private boolean busy = false;
+
+    private final StringBuffer logBuffer = new StringBuffer();
+    private final AtomicBoolean logFlushScheduled = new AtomicBoolean(false);
+    private final AtomicInteger foundTotal = new AtomicInteger(0);
+    private final AtomicInteger doneCount = new AtomicInteger(0);
+    private volatile int totalPorts = 0;
+    private final AtomicBoolean lastFracInit = new AtomicBoolean(false);
+    private float lastFrac = -1f;
 
     public PortTab(MainActivity activity) {
         this.activity = activity;
@@ -42,7 +61,7 @@ public final class PortTab {
         scroll.addView(root);
 
         root.addView(Ui.text(c, "Quét cổng", 20, Ui.TEXT, true));
-        TextView hint = Ui.text(c, "Quét nhiều cổng trên một địa chỉ để tìm nhiều server Minecraft (ví dụ khi máy chạy nhiều server hoặc dùng cổng khác 25565).",
+        TextView hint = Ui.text(c, "Quét nhiều cổng trên một địa chỉ để tìm server Minecraft Java — không giới hạn số cổng (có thể quét tới toàn bộ 1–65535).",
                 13, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -66,7 +85,7 @@ public final class PortTab {
         lp1.bottomMargin = Ui.dp(c, 12);
         root.addView(hostInput, lp1);
 
-        root.addView(Ui.text(c, "Dải cổng (ví dụ 25500-25600 hoặc 25565,25566)", 12, Ui.TEXT_DIM, true));
+        root.addView(Ui.text(c, "Dải cổng (ví dụ 31000-39900, 25565,25566, 1-65535)", 12, Ui.TEXT_DIM, true));
         rangeInput = new EditText(c);
         rangeInput.setTextColor(Ui.TEXT);
         rangeInput.setHintTextColor(Ui.TEXT_FAINT);
@@ -98,6 +117,30 @@ public final class PortTab {
         slp.topMargin = Ui.dp(c, 14);
         root.addView(status, slp);
 
+        progressWrap = new LinearLayout(c);
+        progressWrap.setBackground(Ui.rounded(0xFF223040, 4, c));
+        LinearLayout.LayoutParams pwlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 6));
+        pwlp.topMargin = Ui.dp(c, 8);
+        root.addView(progressWrap, pwlp);
+        progressFill = new View(c);
+        progressFill.setBackground(Ui.rounded(Ui.ACCENT, 4, c));
+        progressWrap.addView(progressFill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
+        progressWrap.setVisibility(View.GONE);
+
+        logView = new TextView(c);
+        logView.setText("");
+        logView.setTextSize(10);
+        logView.setTextColor(0xFF9FD8B0);
+        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setLineSpacing(Ui.dp(c, 1), 1f);
+        logView.setBackground(Ui.roundedStroke(0xFF0B1016, Ui.STROKE, 10, 1, c));
+        logView.setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = Ui.dp(c, 10);
+        root.addView(logView, llp);
+
         resultTitle = Ui.text(c, "KẾT QUẢ", 11, Ui.TEXT_FAINT, true);
         LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -111,10 +154,101 @@ public final class PortTab {
         return scroll;
     }
 
+    // ---------------- LOG ----------------
+
+    private void appendLog(String line) {
+        if (line == null) {
+            return;
+        }
+        synchronized (logBuffer) {
+            if (logBuffer.length() > 0) {
+                logBuffer.append('\n');
+            }
+            logBuffer.append(line);
+            if (logBuffer.length() > 60000) {
+                int cut = logBuffer.indexOf("\n", Math.max(0, logBuffer.length() - 20000));
+                if (cut > 0) {
+                    logBuffer.delete(0, cut + 1);
+                }
+            }
+        }
+        if (logFlushScheduled.compareAndSet(false, true)) {
+            Async.main(new Runnable() {
+                public void run() {
+                    logFlushScheduled.set(false);
+                    synchronized (logBuffer) {
+                        logView.setText(logBuffer.toString());
+                    }
+                }
+            });
+        }
+    }
+
+    // ---------------- QUÉT ----------------
+
+    /**
+     * Phân tích chuỗi cổng: hỗ trợ "a-b", "p1,p2,p3", kết hợp "25565, 31000-31010".
+     * Trả về danh sách cổng (không trùng, giữ thứ tự); rỗng nếu không hợp lệ.
+     */
+    public static List<Integer> parsePorts(String raw) {
+        List<Integer> rawPorts = new ArrayList<Integer>();
+        if (raw == null) {
+            return rawPorts;
+        }
+        String[] parts = raw.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String seg = parts[i].trim();
+            if (seg.length() == 0) {
+                continue;
+            }
+            if (seg.indexOf('-') > 0) {
+                String[] ab = seg.split("-");
+                int a;
+                int b;
+                try {
+                    a = Integer.parseInt(ab[0].trim());
+                    b = Integer.parseInt(ab[1].trim());
+                } catch (NumberFormatException e) {
+                    return new ArrayList<Integer>();
+                }
+                if (!HostPort.isValidPort(a) || !HostPort.isValidPort(b)) {
+                    return new ArrayList<Integer>();
+                }
+                int lo = Math.min(a, b);
+                int hi = Math.max(a, b);
+                for (int p = lo; p <= hi; p++) {
+                    rawPorts.add(Integer.valueOf(p));
+                }
+            } else {
+                int p;
+                try {
+                    p = Integer.parseInt(seg);
+                } catch (NumberFormatException e) {
+                    return new ArrayList<Integer>();
+                }
+                if (!HostPort.isValidPort(p)) {
+                    return new ArrayList<Integer>();
+                }
+                rawPorts.add(Integer.valueOf(p));
+            }
+        }
+        // loại trùng giữ thứ tự
+        List<Integer> uniq = new ArrayList<Integer>();
+        boolean[] seen = new boolean[65536];
+        for (int i = 0; i < rawPorts.size(); i++) {
+            int p = rawPorts.get(i).intValue();
+            if (!seen[p]) {
+                seen[p] = true;
+                uniq.add(Integer.valueOf(p));
+            }
+        }
+        return uniq;
+    }
+
     private void startScan() {
         if (busy) {
             cancelled.set(true);
-            status.setText("Đang hủy...");
+            status.setText("Đang dừng...");
             return;
         }
         final HostPort hp = HostPort.parse(hostInput.getText().toString());
@@ -123,101 +257,119 @@ public final class PortTab {
             status.setText("Địa chỉ không hợp lệ.");
             return;
         }
-        final int startPort;
-        final int endPort;
-        String raw = rangeInput.getText().toString().trim();
-        try {
-            if (raw.indexOf('-') > 0) {
-                String[] p = raw.split("-");
-                startPort = Integer.parseInt(p[0].trim());
-                endPort = Integer.parseInt(p[1].trim());
-            } else if (raw.indexOf(',') >= 0) {
-                String[] p = raw.split(",");
-                startPort = Integer.parseInt(p[0].trim());
-                endPort = Integer.parseInt(p[p.length - 1].trim());
-            } else {
-                startPort = Integer.parseInt(raw);
-                endPort = startPort;
-            }
-        } catch (Throwable t) {
+        final List<Integer> ports = parsePorts(rangeInput.getText().toString());
+        if (ports.isEmpty()) {
             status.setTextColor(Ui.OFFLINE);
-            status.setText("Dải cổng không hợp lệ. Ví dụ: 25560-25575");
+            status.setText("Dải cổng không hợp lệ. Ví dụ: 25560-25575 hoặc 25565,25566 hoặc 31000-39900");
             return;
         }
-        if (!HostPort.isValidPort(startPort) || !HostPort.isValidPort(endPort)) {
-            status.setTextColor(Ui.OFFLINE);
-            status.setText("Cổng phải nằm trong khoảng 1-65535.");
-            return;
-        }
-        final int lo = Math.min(startPort, endPort);
-        final int hi = Math.max(startPort, endPort);
-        if (hi - lo + 1 > 2000) {
-            status.setTextColor(Ui.OFFLINE);
-            status.setText("Dải quá rộng (" + (hi - lo + 1) + " cổng). Tối đa 2000 cổng mỗi lần quét.");
-            return;
+        final int total = ports.size();
+        totalPorts = total;
+
+        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(hostInput.getWindowToken(), 0);
         }
 
         busy = true;
         cancelled.set(false);
-        scanButton.setText("Đang quét... (chạm để hủy)");
+        foundTotal.set(0);
+        doneCount.set(0);
+        lastFrac = -1f;
+        synchronized (logBuffer) {
+            logBuffer.setLength(0);
+        }
+        logView.setText("(bắt đầu quét " + total + " cổng trên " + hp.host + "...)");
+        scanButton.setText("Đang quét... (chạm để DỪNG)");
+        scanButton.setBackground(Ui.rounded(Ui.SURFACE_2, 10, activity));
         resultArea.removeAllViews();
         resultTitle.setText("KẾT QUẢ (đang quét...)");
         status.setTextColor(Ui.INFO);
-        status.setText("Đang quét " + (hi - lo + 1) + " cổng trên " + hp.host + "...");
+        status.setText("Đang quét " + total + " cổng trên " + hp.host + "...");
+        progressWrap.setVisibility(View.VISIBLE);
+        setProgress(0f);
 
         Async.io(new Runnable() {
             public void run() {
                 final long t0 = System.currentTimeMillis();
-                List<CheckResult> found = PortScanner.scan(hp.host, lo, hi, 32, 400, cancelled, new PortScanner.Callback() {
-                    private long lastUi = 0;
+                final long[] lastProgressLog = new long[] { 0L };
+                List<CheckResult> found = PortScanner.scanPorts(hp.host, ports, 128, 250, cancelled,
+                        new PortScanner.Callback() {
+                            public void onProgress(int done, int totalAll, int foundCount) {
+                                long now = System.currentTimeMillis();
+                                if (now - lastProgressLog[0] >= 1500) {
+                                    lastProgressLog[0] = now;
+                                    appendLog("… đã quét " + done + "/" + total + " cổng · tìm thấy " + foundCount
+                                            + " server · " + ((now - t0) / 1000) + " giây");
+                                }
+                                final float frac = total > 0 ? (float) done / (float) total : 0f;
+                                if (frac - lastFrac < 0.002f && done < total) {
+                                    return;
+                                }
+                                lastFrac = frac;
+                                final int fd = done;
+                                Async.main(new Runnable() {
+                                    public void run() {
+                                        if (!busy) {
+                                            return;
+                                        }
+                                        setProgress(frac);
+                                        status.setText("Đã quét " + fd + "/" + total + " cổng ("
+                                                + (int) (frac * 100) + "%)  •  Tìm thấy " + foundTotal.get());
+                                    }
+                                });
+                            }
 
-                    public void onProgress(int done, int total, int foundCount) {
-                        long now = System.currentTimeMillis();
-                        if (now - lastUi < 150 && done < total) {
-                            return;
-                        }
-                        lastUi = now;
-                        final int fd = done;
-                        final int ft = total;
-                        final int ff = foundCount;
-                        Async.main(new Runnable() {
-                            public void run() {
-                                status.setText("Đã quét " + fd + "/" + ft + " cổng  •  Tìm thấy " + ff);
+                            public void onFound(final CheckResult r) {
+                                foundTotal.incrementAndGet();
+                                // Lưu NGAY vào Lịch sử mọi server tìm được
+                                try {
+                                    activity.getHistory().add(r);
+                                } catch (Throwable ignored) {
+                                }
+                                appendLog("✔ ONLINE: " + r.host + ":" + r.port + " · " + r.playersOnline + "/"
+                                        + r.playersMax + " người chơi · " + r.latencyMs + "ms"
+                                        + (r.versionName != null && r.versionName.length() > 0 ? " · " + r.versionName : ""));
+                                Async.main(new Runnable() {
+                                    public void run() {
+                                        resultArea.addView(buildCard(r));
+                                        resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
+                                    }
+                                });
                             }
                         });
-                    }
-
-                    public void onFound(final CheckResult r) {
-                        Async.main(new Runnable() {
-                            public void run() {
-                                resultArea.addView(buildCard(r));
-                                resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
-                            }
-                        });
-                    }
-                });
                 final int count = found == null ? 0 : found.size();
                 Async.main(new Runnable() {
                     public void run() {
                         boolean wasCancelled = cancelled.get();
                         busy = false;
                         scanButton.setText("Quét cổng");
+                        scanButton.setBackground(Ui.rounded(Ui.ACCENT, 10, activity));
+                        progressWrap.setVisibility(View.GONE);
                         resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
                         long secs = (System.currentTimeMillis() - t0) / 1000;
                         if (wasCancelled) {
                             status.setTextColor(Ui.WARN);
-                            status.setText("Đã hủy sau " + secs + " giây. Tìm thấy " + count + " server.");
+                            status.setText("Đã dừng sau " + secs + " giây. Tìm thấy " + count + " server (đã lưu vào Lịch sử).");
                         } else if (count == 0) {
                             status.setTextColor(Ui.TEXT_DIM);
                             status.setText("Hoàn tất sau " + secs + " giây — không tìm thấy server Minecraft nào trong dải cổng này.");
                         } else {
                             status.setTextColor(Ui.ONLINE);
-                            status.setText("Hoàn tất sau " + secs + " giây — tìm thấy " + count + " server.");
+                            status.setText("Hoàn tất sau " + secs + " giây — tìm thấy " + count
+                                    + " server (đã lưu vào Lịch sử).");
                         }
                     }
                 });
             }
         });
+    }
+
+    private void setProgress(float frac) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) progressFill.getLayoutParams();
+        lp.width = 0;
+        lp.weight = Math.max(0.0001f, Math.min(1f, frac));
+        progressFill.setLayoutParams(lp);
     }
 
     private View buildCard(final CheckResult r) {

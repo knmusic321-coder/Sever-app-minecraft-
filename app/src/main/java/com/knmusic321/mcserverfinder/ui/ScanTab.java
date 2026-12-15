@@ -219,14 +219,8 @@ public final class ScanTab {
             if (ports.isEmpty()) {
                 ports.add(Integer.valueOf(25565));
             }
-            int total = hosts.size() * ports.size();
-            if (total > 64 * 256) {
-                status.setTextColor(Ui.OFFLINE);
-                status.setText("Quá nhiều đích (" + total + "). Giảm dải mạng hoặc bớt cổng (tối đa 16384).");
-                return;
-            }
-            threads = 48;
-            timeoutMs = 500;
+            threads = 64;
+            timeoutMs = 250;
         }
 
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -276,6 +270,11 @@ public final class ScanTab {
                     }
 
                     public void onFound(final CheckResult r) {
+                        // Lưu NGAY vào Lịch sử mọi server tìm được
+                        try {
+                            activity.getHistory().add(r);
+                        } catch (Throwable ignored) {
+                        }
                         Async.main(new Runnable() {
                             public void run() {
                                 resultArea.addView(buildFoundCard(r));

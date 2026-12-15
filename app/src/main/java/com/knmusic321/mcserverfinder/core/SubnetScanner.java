@@ -117,10 +117,18 @@ public final class SubnetScanner {
             });
         }
         pool.shutdown();
-        try {
-            pool.awaitTermination(90, TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
+        while (!pool.isTerminated()) {
+            try {
+                if (pool.awaitTermination(1, TimeUnit.SECONDS)) {
+                    break;
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            if (cancelled.get()) {
+                break;
+            }
         }
         pool.shutdownNow();
         synchronized (lock) {

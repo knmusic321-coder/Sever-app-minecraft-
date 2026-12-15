@@ -8,19 +8,24 @@ Tab **Dò tìm** (mặc định khi mở app) chỉ cần bấm **"BẮT ĐẦU 
 
 | Nguồn | Cách dò |
 |---|---|
-| **Thế giới Open to LAN** | Nghe multicast `224.0.2.60:4445` (có MulticastLock) — bắt thế giới đang mở cho LAN trong Minecraft Java |
+| **Thế giới Open to LAN** | Nghe multicast `224.0.2.60:4445` (có MulticastLock) — bắt thế giới đang mở cho LAN trong Minecraft Java; tự nghe lại định kỳ trong lúc quét |
 | **Máy này** | Kiểm tra `127.0.0.1` trên cổng phổ biến 25565–25575 **+ 8 cổng ngẫu nhiên** (1024–65534) |
-| **Mạng Wi-Fi hiện tại** | Quét toàn bộ `/24` của điện thoại (vd. `192.168.1.1–254`) qua **nhiều vòng tự đổi cổng**: vòng 1 cổng phổ biến 25565–25570, vòng 2 đổi sang **6 cổng ngẫu nhiên mới** trong 1024–65534 — mỗi vòng **đảo thứ tự IP** ngẫu nhiên. Song song 96 luồng |
+| **Mạng Wi-Fi hiện tại** | Quét **LIÊN TỤC không giới hạn vòng** toàn bộ `/24` (vd. `192.168.1.1–254`): vòng 1 cổng phổ biến 25565–25570; các vòng sau rút **6 cổng ngẫu nhiên mới** từ bộ bài 1024–65534 (không lặp cho đến khi dùng hết) và **đảo thứ tự IP** mỗi vòng. Song song 128 luồng. Chỉ dừng khi bấm **DỪNG** |
 
-Trong lúc quét, khung **LOG TIẾN ĐỘ** hiện từng giai đoạn và **từng dòng cho mỗi IP:port đã kiểm tra**, ví dụ:
+**Cơ chế ghi nhận:** đích nào không online thì **bỏ qua im lặng** (không log "hết thời gian chờ", không đưa vào kết quả). Chỉ server **ONLINE** mới được ghi log và hiển thị. **Mọi server dò được lưu NGAY vào tab Lịch sử** (kể cả khi đang quét tiếp).
+
+Khung **LOG TIẾN ĐỘ** chỉ hiện các mốc tiến độ + server online:
 
 ```
-[12/1524] 192.168.1.7:25565  ✔ ONLINE · 3/20 người chơi · 14ms · Paper 1.20.4
-[13/1524] 192.168.1.8:25565  ✘ kết nối bị từ chối
-[14/1524] 192.168.1.9:25565  ✘ hết thời gian chờ
+▶ Bước 3/4 · Mạng LAN 192.168.1.0/24 (192.168.1.23) — vòng 1: cổng phổ biến 25565,25566,25567,25568,25569,25570 — 254 IP × 6 cổng
+   … tiến độ vòng này: 1524/1524 đích
+✔ ONLINE #1: 192.168.1.7:25565 · CÓ NGƯỜI CHƠI 3/20 · 14ms · Paper 1.20.4 · [LAN]
+↳ vòng 1 xong: kiểm tra 1524 đích, tìm thấy 1 server (tổng: 1540 đích, 1 server)
+▶ Bước 3/4 · Mạng LAN 192.168.1.0/24 — vòng 2: đổi 6 cổng ngẫu nhiên (48312, 29104, …) + đảo thứ tự IP
+✔ ONLINE #2: 192.168.1.9:51234 · HOẠT ĐỘNG 0/20 người chơi · 22ms · Vanilla 1.21 · [LAN]
 ```
 
-(Log gom cập nhật ~7 lần/giây, tự cuộn xuống cuối, có nút **Ẩn log / Hiện log**; lỗi được rút gọn thành: kết nối bị từ chối / hết thời gian chờ / kết nối bị đóng / không phản hồi.)
+(Header đếm "đã kiểm tra N đích · M server online"; log tự cuộn, có nút **Ẩn log / Hiện log**, giới hạn 160k ký tự.)
 
 Kết quả được **gộp trùng và tự phân loại, sắp xếp**:
 
@@ -34,20 +39,21 @@ Mỗi kết quả hiện: địa chỉ `host:port`, nhãn phân loại, nguồn 
 
 | Tab | Chức năng |
 |---|---|
-| **Quét mạng** | Quét dải mạng tùy chọn (`192.168.1.0/24`, `192.168.1.10-60`, `192.168.1`) trên các cổng bạn nhập — khi cần quét sâu ngoài mặc định |
-| **Quét cổng** | Quét một dải cổng (`25560-25575`) trên một host |
+| **Quét mạng** | Quét dải mạng tùy chọn (`192.168.1.0/24`, `192.168.1.10-60`, `192.168.1`) trên các cổng bạn nhập — không giới hạn số đích, lưu ngay Lịch sử |
+| **Quét cổng** | Quét dải/danh sách cổng (`31000-39900`, `25565,25566`, `1-65535`) trên một host — **không giới hạn số cổng**, có log tiến độ, chạm để dừng, lưu ngay Lịch sử |
 | **Nhập tay** | Kiểm tra một địa chỉ cụ thể (tên miền/IPv4/IPv6/`minecraft://…`) — có tra SRV qua DoH |
-| **Lịch sử** | Tự lưu 50 lần kiểm tra gần nhất (chạm để kiểm tra lại, chạm giữ để xóa) |
+| **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`) — chạm để kiểm tra lại, chạm giữ để xóa |
 
 ## Cách hoạt động kỹ thuật
 
 - **Server List Ping** (giao thức 1.7+): mã hóa/giải mã VarInt, gói Handshake `0x00`, Status Request `0x00`, Status Response (JSON), Ping/Pong `0x01`. JSON parser và MOTD màu viết tay, giới hạn gói 2 MB.
 - **SRV**: khi không chỉ định cổng, tra `_minecraft._tcp.<host>` qua DNS-over-HTTPS (Cloudflare, dự phòng Google); lỗi mạng thì bỏ qua và dùng cổng 25565.
-- **Tự dò tìm** (`core/AutoDiscovery.java`): chạy tuần tự các nguồn, gọi lại `onStage/onProgress/onLog/onFound` để UI cập nhật trực tiếp; gộp trùng theo `host:port` (giữ kết quả tốt nhất), sắp xếp theo nhóm.
-- **Đổi cổng + đảo IP**: `AutoDiscovery.planRounds()` lập kế hoạch nhiều vòng — vòng 0 cổng phổ biến, các vòng sau `randomPorts()` sinh bộ cổng ngẫu nhiên mới (không trùng cổng phổ biến hay vòng trước), `shuffled()` đảo thứ tự IP mỗi vòng; hạt giống ngẫu nhiên theo thời gian nên mỗi lần bấm lại quét một bộ cổng khác.
-- **Log từng đích**: `SubnetScanner.ProbeListener.onProbe(host, port, result, done, total)` gọi sau mỗi lần ping; `AutoDiscovery.formatProbeLog()` tạo dòng log `[n/tổng] host:port ✔/✘ …`.
+- **Tự dò tìm** (`core/AutoDiscovery.java`): chạy các nguồn, gọi lại `onStage/onProgress/onLog/onStats/onFound` để UI cập nhật trực tiếp; chỉ server ONLINE mới được thêm vào kết quả/log; gộp trùng theo `host:port`, sắp xếp theo nhóm.
+- **Đổi cổng + đảo IP**: chế độ `Options.continuous = true` quét LAN **liên tục** — `shuffledPortDeck()` xáo bộ bài toàn bộ cổng 1024–65534, mỗi vòng `drawPorts()` rút 6 cổng mới (không lặp cho tới khi dùng hết bộ bài, bỏ qua cổng phổ biến đã quét vòng 1), `shuffled()` đảo thứ tự IP mỗi vòng; hạt giống ngẫu nhiên theo thời gian. Chạy `planRounds()` cho chế độ hữu hạn.
+- **Chờ xong mới chuyển**: `PortScanner`/`SubnetScanner` chờ đến khi các luồng quét xong (hoặc bị hủy) thay vì cắt ở 60/90 giây.
+- **Log**: `AutoDiscovery.formatFoundLog()` tạo dòng `✔ ONLINE #n: host:port · CÓ NGƯỜI CHƠI x/y · ping · phiên bản · [nguồn]`; đích offline không ghi log.
 - **Thế giới LAN**: `MulticastSocket` join nhóm `224.0.2.60:4445`, lọc `[MOTD]…[/MOTD][AD]port[/AD]`, sau đó ping từng thế giới.
-- Hủy giữa chừng bằng cờ `AtomicBoolean`, giới hạn an toàn: 2000 cổng / 16384 đích cho quét tùy chọn.
+- Hủy giữa chừng bằng cờ `AtomicBoolean`: quét cổng không giới hạn số cổng (tối đa 1–65535), dò tìm chạy liên tục đến khi bấm DỪNG.
 
 ## Yêu cầu
 
@@ -86,11 +92,11 @@ Mở thư mục project (AGP 8.5.2 / Gradle 8.7 / JDK 17+), sau đó:
 ```
 app/src/main/java/com/knmusic321/mcserverfinder/
 ├── core/                      # Thuần Java — không phụ thuộc Android, dễ unit test
-│   ├── AutoDiscovery.java         # ★ Dò tìm tự động: LAN + Open to LAN + localhost, đổi cổng/đảo IP, log từng đích
+│   ├── AutoDiscovery.java         # ★ Dò tìm tự động: LAN (liên tục, đổi cổng/đảo IP) + Open to LAN + localhost, log server online
 │   ├── ServerPinger.java          # Server List Ping đầy đủ (DNS → SRV → TCP → JSON → ping)
 │   ├── LanWorldListener.java      # Nghe multicast thế giới LAN 224.0.2.60:4445
-│   ├── SubnetScanner.java         # Quét danh sách IP × cổng + ProbeListener log từng đích
-│   ├── PortScanner.java           # Quét dải cổng trên một host
+│   ├── SubnetScanner.java         # Quét danh sách IP × cổng (chờ đến khi xong)
+│   ├── PortScanner.java           # Quét dải/danh sách cổng trên một host (không giới hạn, scanPorts())
 │   ├── NetInfo.java               # Liệt kê mạng LAN / sinh danh sách IP /24
 │   ├── McProtocol.java / VarInt.java / Json.java   # Giao thức Minecraft & JSON parser
 │   ├── StatusJson.java / MotdFormatter.java        # JSON status → CheckResult, MOTD màu §
@@ -100,7 +106,7 @@ app/src/main/java/com/knmusic321/mcserverfinder/
 ├── data/HistoryStore.java     # Lịch sử (SharedPreferences, tối đa 50 mục)
 └── ui/
     ├── MainActivity.java      # 5 tab: Dò tìm, Quét mạng, Quét cổng, Nhập tay, Lịch sử
-    ├── DiscoverTab.java       # ★ Tab chính: 1 nút tự dò tìm, khung LOG tiến độ, nhóm kết quả theo trạng thái
+    ├── DiscoverTab.java       # ★ Tab chính: dò tìm liên tục, khung LOG, lưu ngay vào Lịch sử
     ├── ResultRenderer.java    # Thẻ kết quả: nhãn CÓ NGƯỜI CHƠI / HOẠT ĐỘNG / OFFLINE, MOTD màu, favicon
     ├── ScanTab.java / PortTab.java / CheckTab.java / HistoryTab.java
     ├── Ui.java / Async.java
@@ -108,26 +114,27 @@ app/src/main/java/com/knmusic321/mcserverfinder/
 app/src/test/java/.../core/
 ├── ProtocolTest.java     # JSON, VarInt, gói tin, StatusJson, MOTD, HostPort, SRV, LAN parse
 ├── NetworkTest.java      # ServerPinger, PortScanner, SubnetScanner, NetInfo (server giả lập loopback)
-├── DiscoveryTest.java    # ★ Phân loại, gộp trùng, sắp xếp, randomPorts/shuffled/planRounds, log, chạy end-to-end
+├── DiscoveryTest.java    # ★ Phân loại, gộp trùng, sắp xếp, randomPorts/shuffled/planRounds, bộ bài cổng, chế độ liên tục, log
 └── TestSupport.java      # FakeMcServer / SilentServer
 ```
 
 ## Kiểm thử
 
-**60 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
+**62 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
 
 - JSON/VarInt/gói tin lỗi cắt, quá khổ
 - Ping server online, đóng sau status, cổng từ chối, server im lặng (timeout), dịch vụ không phải Minecraft
 - Quét cổng/dải mạng, hủy giữa chừng, callback tiến trình
 - MOTD màu/hex/kiểu, `host:port`, IPv6, SRV, gói LAN
 - **AutoDiscovery**: phân loại CÓ NGƯỜI CHƠI / HOẠT ĐỘNG / OFFLINE, gộp trùng `host:port` giữ kết quả tốt nhất, sắp xếp (nhiều người chơi → ít → độ trễ), chạy end-to-end với 2 server giả lập, hủy giữa chừng
-- **Đổi cổng / đảo IP**: cổng ngẫu nhiên nằm trong 1024–65534, không trùng nhau, không trùng cổng phổ biến hay vòng trước; `shuffled` giữ đủ IP và đổi thứ tự; `planRounds` đúng số vòng
-- **Log**: định dạng dòng log ONLINE/OFFLINE + lý do rút gọn, log phát ra cho từng đích đã kiểm tra
+- **Đổi cổng / đảo IP**: cổng ngẫu nhiên nằm trong 1024–65534, không trùng nhau, không trùng cổng phổ biến hay vòng trước; `shuffled` giữ đủ IP và đổi thứ tự; `planRounds` đúng số vòng; bộ bài cổng đủ 64511 cổng không lặp; `drawPorts` rút không lặp qua 50 vòng
+- **Liên tục**: `continuousModeScansWithoutLimitUntilCancelled` — chạy nhiều vòng không tự dừng, tìm được server giả lập, chỉ kết thúc khi bị hủy, có log tổng kết vòng
+- **Log**: đích offline bị bỏ qua hoàn toàn (không log timeout/từ chối), chỉ log server ONLINE `✔ ONLINE #n …`
 
 ## Giới hạn đã biết
 
 - Android không có API DNS SRV công khai → dùng DoH; mạng chặn DoH thì bỏ qua SRV (vẫn ping bằng cổng 25565).
-- Một số router/AP chặn multicast → nguồn "Open to LAN" không thấy gì; nguồn "Quét mạng LAN" vẫn tìm được thế giới LAN (nó mở cổng ngẫu nhiên 1024–65535 — vòng 2 quét thêm 6 cổng ngẫu nhiên; muốn quét kỹ hơn cổng ngẫu nhiên, dùng tab **Quét cổng** cho một dải rộng).
+- Một số router/AP chặn multicast → nguồn "Open to LAN" không thấy gì; nguồn "Quét mạng LAN" vẫn tìm được thế giới LAN vì quét liên tục với cổng ngẫu nhiên mới mỗi vòng (rút dần từ bộ bài 64511 cổng).
 - Không quét Internet công cộng: ứng dụng chỉ dò trong mạng LAN của chính máy + máy này + thế giới Open to LAN (không có danh sách server cố định nào).
 
 ## Giấy phép

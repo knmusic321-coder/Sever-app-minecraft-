@@ -100,7 +100,7 @@ public class DiscoveryTest {
     // ---------------- chạy dò tìm với server giả lập ----------------
 
     @Test
-    public void runFindsExtraHostsAndClassifiesThem() throws Exception {
+    public void runFindsExtraHostsAndSkipsOfflineOnes() throws Exception {
         TestSupport.FakeMcServer busy = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
         TestSupport.FakeMcServer empty = new TestSupport.FakeMcServer(
                 "{\"version\":{\"name\":\"Paper\",\"protocol\":765},\"players\":{\"max\":20,\"online\":0},\"description\":\"Empty\"}", true);
@@ -109,7 +109,7 @@ public class DiscoveryTest {
             o.scanLanWorlds = false;
             o.scanLocalhost = false;
             o.scanLocalNetwork = false;
-            List<String> logs = new ArrayList<String>();
+            final List<String> logs = Collections.synchronizedList(new ArrayList<String>());
             o.extraHosts = new ArrayList<String>(Arrays.asList(
                     "127.0.0.1:" + busy.port(),
                     "127.0.0.1:" + empty.port(),
@@ -119,7 +119,8 @@ public class DiscoveryTest {
             final AtomicInteger foundCb = new AtomicInteger(0);
             final AtomicInteger stages = new AtomicInteger(0);
             final AtomicBoolean doneCb = new AtomicBoolean(false);
-            final List<String> logLines = Collections.synchronizedList(logs);
+            final AtomicInteger statsFound = new AtomicInteger(-1);
+            final AtomicInteger statsChecked = new AtomicInteger(-1);
             List<CheckResult> all = AutoDiscovery.run(o, new AtomicBoolean(false), new AutoDiscovery.Listener() {
                 public void onStage(String stage) {
                     stages.incrementAndGet();
@@ -129,7 +130,12 @@ public class DiscoveryTest {
                 }
 
                 public void onLog(String line) {
-                    logLines.add(line);
+                    logs.add(line);
+                }
+
+                public void onStats(int totalChecked, int totalFound) {
+                    statsFound.set(totalFound);
+                    statsChecked.set(totalChecked);
                 }
 
                 public void onFound(CheckResult result) {
@@ -142,18 +148,34 @@ public class DiscoveryTest {
             });
             assertTrue(doneCb.get());
             assertTrue(stages.get() >= 1);
+            // 2 server online (1 có người chơi, 1 rỗng); đích offline bị bỏ qua hoàn toàn
             assertEquals(2, foundCb.get());
-            // có log cho từng địch đã kiểm tra (3 địa chỉ bổ sung => 3 dòng log)
-            assertEquals(3, logLines.size());
-            boolean sawOnlineLog = false;
-            for (int i = 0; i < logLines.size(); i++) {
-                if (logLines.get(i).contains("127.0.0.1:" + busy.port()) && logLines.get(i).contains("ONLINE")) {
-                    sawOnlineLog = true;
+            assertEquals(2, all.size());
+            assertTrue(statsFound.get() >= 2);
+            assertTrue(statsChecked.get() >= 3);
+            // log chỉ có server ONLINE (không log "hết thời gian chờ" cho đích offline)
+            assertEquals(2, logs.size());
+            boolean sawBusy = false;
+            boolean sawEmpty = false;
+            boolean sawOfflineLog = false;
+            for (int i = 0; i < logs.size(); i++) {
+                String l = logs.get(i);
+                if (l.contains("127.0.0.1:" + busy.port()) && l.contains("ONLINE") && l.contains("CÓ NGƯỜI CHƠI")) {
+                    sawBusy = true;
+                }
+                if (l.contains("127.0.0.1:" + empty.port()) && l.contains("ONLINE") && l.contains("HOẠT ĐỘNG")) {
+                    sawEmpty = true;
+                }
+                if (l.contains("hết thời gian") || l.contains("từ chối")) {
+                    sawOfflineLog = true;
                 }
             }
-            assertTrue("phải có dòng log ONLINE cho server giả lập", sawOnlineLog);
+            assertTrue("phải có dòng log ONLINE cho server có người chơi", sawBusy);
+            assertTrue("phải có dòng log ONLINE cho server rỗng", sawEmpty);
+            assertFalse("không được log lỗi 'hết thời gian chờ' của đích offline", sawOfflineLog);
+            // kết quả: không còn mục offline
             List<CheckResult> sorted = AutoDiscovery.mergeAndSort(all);
-            assertEquals(3, sorted.size());
+            assertEquals(2, sorted.size());
             // có người chơi trước
             assertEquals(AutoDiscovery.CATEGORY_PLAYERS, AutoDiscovery.categoryOf(sorted.get(0)));
             assertEquals(busy.port(), sorted.get(0).port);
@@ -162,8 +184,6 @@ public class DiscoveryTest {
             // hoạt động nhưng rỗng
             assertEquals(AutoDiscovery.CATEGORY_ACTIVE, AutoDiscovery.categoryOf(sorted.get(1)));
             assertEquals(empty.port(), sorted.get(1).port);
-            // offline cuối cùng
-            assertEquals(AutoDiscovery.CATEGORY_OFFLINE, AutoDiscovery.categoryOf(sorted.get(2)));
         } finally {
             busy.close();
             empty.close();
@@ -289,42 +309,28 @@ public class DiscoveryTest {
         assertEquals(1, single.size());
     }
 
-    // ---------------- log tiến độ ----------------
+    // ---------------- log ----------------
 
     @Test
-    public void formatProbeLogShowsOnlineInfoAndOfflineReason() {
+    public void formatFoundLogShowsPlayersAndActive() {
         CheckResult online = mk("192.168.1.7", 25565, true, 3, 42);
         online.versionName = "Paper 1.20.4";
-        String line = AutoDiscovery.formatProbeLog(5, 100, online);
-        assertTrue(line.startsWith("[5/100] 192.168.1.7:25565"));
-        assertTrue(line.contains("ONLINE"));
-        assertTrue(line.contains("3/100 người chơi"));
+        online.source = AutoDiscovery.SOURCE_LAN;
+        String line = AutoDiscovery.formatFoundLog(4, online);
+        assertTrue(line.contains("ONLINE #4"));
+        assertTrue(line.contains("192.168.1.7:25565"));
+        assertTrue(line.contains("CÓ NGƯỜI CHƠI 3/100"));
         assertTrue(line.contains("42ms"));
         assertTrue(line.contains("Paper 1.20.4"));
+        assertTrue(line.contains("[LAN]"));
 
-        CheckResult refused = mk("192.168.1.8", 25565, false, 0, 0);
-        refused.error = "Kết nối bị từ chối — không có server nào lắng nghe ở cổng 25565";
-        String line2 = AutoDiscovery.formatProbeLog(6, 100, refused);
-        assertTrue(line2.contains("192.168.1.8:25565"));
-        assertTrue(line2.contains("từ chối"));
-        assertFalse(line2.contains("ONLINE"));
+        CheckResult empty = mk("10.0.0.5", 25570, true, 0, 15);
+        String line2 = AutoDiscovery.formatFoundLog(1, empty);
+        assertTrue(line2.contains("HOẠT ĐỘNG 0/100"));
     }
 
     @Test
-    public void shortReasonClassifiesCommonErrors() {
-        CheckResult r = mk("h", 25565, false, 0, 0);
-        r.error = "Kết nối bị từ chối — không có server nào lắng nghe ở cổng 25565";
-        assertEquals("kết nối bị từ chối", AutoDiscovery.shortReason(r));
-        r.error = "Hết thời gian kết nối — cổng 25565 bị chặn hoặc server không phản hồi";
-        assertEquals("hết thời gian chờ", AutoDiscovery.shortReason(r));
-        r.error = "Kết nối bị đóng trước khi nhận được phản hồi Minecraft";
-        assertEquals("kết nối bị đóng", AutoDiscovery.shortReason(r));
-        r.error = "";
-        assertEquals("không phản hồi", AutoDiscovery.shortReason(r));
-    }
-
-    @Test
-    public void runEmitsStageLogsEvenWhenNothingFound() {
+    public void runLogsOnlyOnlineServersAndNeverTimeoutMessages() {
         AutoDiscovery.Options o = new AutoDiscovery.Options();
         o.scanLanWorlds = false;
         o.scanLocalhost = true;
@@ -332,9 +338,8 @@ public class DiscoveryTest {
         o.localhostTimeoutMs = 200;
         o.localhostRandomPorts = 2;
         final List<String> lines = Collections.synchronizedList(new ArrayList<String>());
-        AutoDiscovery.run(o, new AtomicBoolean(false), new AutoDiscovery.Listener() {
+        List<CheckResult> all = AutoDiscovery.run(o, new AtomicBoolean(false), new AutoDiscovery.Listener() {
             public void onStage(String stage) {
-                lines.add("STAGE " + stage);
             }
 
             public void onProgress(int done, int total) {
@@ -344,23 +349,139 @@ public class DiscoveryTest {
                 lines.add(line);
             }
 
+            public void onStats(int totalChecked, int totalFound) {
+            }
+
             public void onFound(CheckResult result) {
             }
 
             public void onDone(List<CheckResult> sorted, int totalChecked) {
             }
         });
-        int stageLines = 0;
-        int probeLines = 0;
+        // Không có server trên 127.0.0.1 (cổng ngẫu nhiên/ phổ biến) => không có kết quả, không log lỗi
+        assertEquals(0, all.size());
         for (int i = 0; i < lines.size(); i++) {
-            if (lines.get(i).startsWith("STAGE ")) {
-                stageLines++;
-            } else if (lines.get(i).startsWith("[")) {
-                probeLines++;
+            String l = lines.get(i);
+            assertFalse("không được log đích offline: " + l, l.indexOf("hết thời gian") >= 0 || l.indexOf("từ chối") >= 0);
+        }
+    }
+
+    // ---------------- bộ bài cổng + chế độ liên tục ----------------
+
+    @Test
+    public void shuffledPortDeckCoversAllPortsOnce() {
+        List<Integer> deck = AutoDiscovery.shuffledPortDeck(new Random(5));
+        int expected = AutoDiscovery.RANDOM_PORT_MAX - AutoDiscovery.RANDOM_PORT_MIN + 1;
+        assertEquals(expected, deck.size());
+        Set<Integer> uniq = new HashSet<Integer>(deck);
+        assertEquals(expected, uniq.size());
+        // cổng đầu và cuối đều nằm trong dải
+        assertTrue(deck.get(0) >= AutoDiscovery.RANDOM_PORT_MIN && deck.get(0) <= AutoDiscovery.RANDOM_PORT_MAX);
+        assertTrue(deck.contains(Integer.valueOf(AutoDiscovery.RANDOM_PORT_MIN)));
+        assertTrue(deck.contains(Integer.valueOf(AutoDiscovery.RANDOM_PORT_MAX)));
+    }
+
+    @Test
+    public void drawPortsPullsWithoutRepeatingAndSkipsReserved() {
+        Random rng = new Random(11);
+        List<Integer> deck = AutoDiscovery.shuffledPortDeck(rng);
+        List<Integer> reserved = AutoDiscovery.toPortList(AutoDiscovery.LAN_PORTS);
+        Set<Integer> drawn = new HashSet<Integer>();
+        int rounds = 50;
+        int perRound = 6;
+        for (int r = 0; r < rounds; r++) {
+            List<Integer> ports = AutoDiscovery.drawPorts(deck, perRound, reserved);
+            assertEquals(perRound, ports.size());
+            for (int i = 0; i < ports.size(); i++) {
+                int p = ports.get(i).intValue();
+                assertFalse("không trùng cổng phổ biến", reserved.contains(Integer.valueOf(p)));
+                assertTrue("không lặp lại giữa các vòng: " + p, drawn.add(Integer.valueOf(p)));
             }
         }
-        assertTrue(stageLines >= 1);
-        // 12 cổng phổ biến + 2 cổng ngẫu nhiên trên 127.0.0.1 => 14 dòng log đích
-        assertEquals(AutoDiscovery.LOCALHOST_PORTS.length + 2, probeLines);
+        assertEquals(rounds * perRound, drawn.size());
+        assertEquals(AutoDiscovery.RANDOM_PORT_MAX - AutoDiscovery.RANDOM_PORT_MIN + 1, deck.size() + rounds * perRound);
+    }
+
+    @Test
+    public void continuousModeScansWithoutLimitUntilCancelled() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            final int port = srv.port();
+            AutoDiscovery.Options o = new AutoDiscovery.Options();
+            o.scanLanWorlds = false;
+            o.scanLocalhost = false;
+            o.scanLocalNetwork = true;          // bật quét LAN
+            o.continuous = true;                // chế độ liên tục không giới hạn
+            o.threads = 4;
+            o.localTimeoutMs = 300;
+            o.lanRandomPorts = 1;
+            o.relistenEveryRounds = 0;
+            o.randomSeed = 12345L;
+            o.lanPrefixesOverride = new ArrayList<String>(Arrays.asList("10.9.9"));
+            o.lanHostsOverride = new ArrayList<String>(Arrays.asList("127.0.0.1"));
+
+            final AtomicBoolean cancel = new AtomicBoolean(false);
+            final AtomicInteger onFoundCount = new AtomicInteger(0);
+            final AtomicInteger stages = new AtomicInteger(0);
+            final AtomicBoolean done = new AtomicBoolean(false);
+            final List<String> logs = Collections.synchronizedList(new ArrayList<String>());
+
+            Thread worker = new Thread(new Runnable() {
+                public void run() {
+                    AutoDiscovery.run(o, cancel, new AutoDiscovery.Listener() {
+                        public void onStage(String stage) {
+                            stages.incrementAndGet();
+                        }
+
+                        public void onProgress(int done, int total) {
+                        }
+
+                        public void onLog(String line) {
+                            logs.add(line);
+                        }
+
+                        public void onStats(int totalChecked, int totalFound) {
+                        }
+
+                        public void onFound(CheckResult result) {
+                            onFoundCount.incrementAndGet();
+                        }
+
+                        public void onDone(List<CheckResult> sorted, int totalChecked) {
+                            done.set(true);
+                        }
+                    });
+                }
+            });
+            worker.setDaemon(true);
+            worker.start();
+
+            // Chờ nhận được server giả lập trong vòng quét liên tục (vòng 1 quét cổng phổ biến + 1 cổng ngẫu nhiên)
+            long deadline = System.currentTimeMillis() + 8000;
+            while (onFoundCount.get() == 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            // để chạy thêm ít nhất 3 vòng nữa (mỗi vòng chỉ có 2 đích: 25565..25570 = 6 cổng + 1 ngẫu nhiên)
+            long deadline2 = System.currentTimeMillis() + 4000;
+            while (stages.get() < 4 && System.currentTimeMillis() < deadline2) {
+                Thread.sleep(50);
+            }
+            // không tự kết thúc khi chưa hủy
+            assertFalse("chế độ liên tục không được tự dừng", done.get());
+            cancel.set(true);
+            worker.join(9000);
+            assertTrue("phải kết thúc khi bị hủy", done.get());
+            assertTrue("phải tìm thấy server giả lập ở ít nhất 1 vòng", onFoundCount.get() >= 1);
+            assertTrue("phải chạy nhiều vòng liên tục: " + stages.get(), stages.get() >= 4);
+            boolean roundLog = false;
+            for (int i = 0; i < logs.size(); i++) {
+                if (logs.get(i).startsWith("↳ vòng ")) {
+                    roundLog = true;
+                }
+            }
+            assertTrue("phải có log tổng kết vòng", roundLog);
+        } finally {
+            srv.close();
+        }
     }
 }
