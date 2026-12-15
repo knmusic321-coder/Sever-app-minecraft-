@@ -103,7 +103,7 @@ jobs:
           - mc-server-finder-1.0.0-arm64-v8a.apk — bản dành cho điện thoại arm64-v8a (khuyến nghị)
           - mc-server-finder-1.0.0-universal.apk — bản giống hệt cho mọi kiến trúc
 
-          Ứng dụng tự động dò tìm server Minecraft Java (LAN, Open to LAN, server công cộng) và phân loại CÓ NGƯỜI CHƠI / HOẠT ĐỘNG.
+          Ứng dụng tự động dò tìm server Minecraft Java (LAN, Open to LAN, máy này), tự đổi bộ cổng + đảo thứ tự IP mỗi vòng, hiển thị log tiến độ từng IP:port và phân loại CÓ NGƯỜI CHƠI / HOẠT ĐỘNG.
 
           Build từ commit ${{ github.sha }} (loại: ${{ steps.collect.outputs.kind }})."
           if ! gh release view "$TAG" >/dev/null 2>&1; then
