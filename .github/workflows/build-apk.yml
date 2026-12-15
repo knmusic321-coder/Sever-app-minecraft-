@@ -1,0 +1,115 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.7'
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Build release APK (optional keystore from secrets)
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            gradle assembleRelease --no-daemon --stacktrace \
+              -PRELEASE_STORE_FILE="$RUNNER_TEMP/release.jks" \
+              -PRELEASE_STORE_PASSWORD="$KEYSTORE_PASSWORD" \
+              -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
+              -PRELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          else
+            echo "Không có secrets keystore — dùng APK debug (ký bằng debug key) làm bản tải về."
+          fi
+
+      - name: Collect APK (arm64-v8a)
+        id: collect
+        run: |
+          set -e
+          mkdir -p out
+          APK=""
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            APK="app/build/outputs/apk/release/app-release.apk"
+            KIND="release"
+          elif [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            APK="app/build/outputs/apk/debug/app-debug.apk"
+            KIND="debug"
+          fi
+          if [ -z "$APK" ]; then
+            echo "Không tìm thấy APK đầu ra" >&2
+            find app/build/outputs -type f 2>/dev/null || true
+            exit 1
+          fi
+          cp "$APK" "out/mc-server-finder-1.0.0-arm64-v8a.apk"
+          cp "$APK" "out/mc-server-finder-1.0.0-universal.apk"
+          # Ứng dụng thuần Java (không có thư viện native) => cùng một APK chạy trên mọi ABI, kể cả arm64-v8a
+          ls -la out
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum out/mc-server-finder-1.0.0-arm64-v8a.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: mc-server-finder-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (downloadable link)
+        if: ${{ github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="apk-v1.0.0"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "MC Server Finder 1.0.0 (APK)" \
+              --notes "APK cài đặt trực tiếp cho Android 7.0+ (arm64-v8a và mọi ABI — ứng dụng thuần Java, không có thư viện native).
+
+          - mc-server-finder-1.0.0-arm64-v8a.apk — bản dành cho điện thoại arm64-v8a (khuyến nghị)
+          - mc-server-finder-1.0.0-universal.apk — bản giống hệt cho mọi kiến trúc
+
+          Build từ commit ${{ github.sha }} (loại: ${{ steps.collect.outputs.kind }})."
+          fi
+          gh release upload "$TAG" out/*.apk --clobber
+          echo "SHA256: ${{ steps.collect.outputs.sha256 }}"
+          echo "Tải về: $(gh release view "$TAG" --json assets --jq '.assets[] | select(.name | contains("arm64")) | .url')"
+          echo "### Tải APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/mc-server-finder-1.0.0-arm64-v8a.apk" >> "$GITHUB_STEP_SUMMARY"
