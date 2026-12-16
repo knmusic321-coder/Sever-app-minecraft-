@@ -49,4 +49,7 @@ public final class CheckResult {
 
     /** Tên plugin/mod mà server công bố (từ trường JSON plugins/modinfo), có thể rỗng. */
     public final List<String> plugins = new ArrayList<String>();
+
+    /** Ghi chú whitelist nhận diện từ MOTD: 1=CÓ, 0=KHÔNG, null=không nhận diện được (chưa rõ). */
+    public Integer whitelist = null;
 }

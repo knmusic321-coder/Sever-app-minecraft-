@@ -16,6 +16,7 @@ import android.widget.Toast;
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.HostPort;
 import com.knmusic321.mcserverfinder.core.ServerPinger;
+import com.knmusic321.mcserverfinder.core.Whitelist;
 import com.knmusic321.mcserverfinder.data.HistoryStore;
 
 /** Tab 1: Kiểm tra một server Minecraft Java theo địa chỉ. */
@@ -131,7 +132,15 @@ public final class CheckTab {
             for (int i = 0; i < max; i++) {
                 final HistoryStore.Entry e = entries.get(i);
                 View row = ResultRenderer.renderHistoryRow(c, e.host, e.port, e.motdPlain, e.versionName,
-                        e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins,
+                        e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins, e.whitelist,
+                        new ResultRenderer.WhitelistToggleListener() {
+                            public void onWhitelistChanged(String host, int port, int wl) {
+                                activity.getHistory().setWhitelist(host, port, wl);
+                                Toast.makeText(activity,
+                                        "Đã ghi chú " + host + ":" + port + " — " + Whitelist.label(wl),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        },
                         new View.OnClickListener() {
                             public void onClick(View v) {
                                 input.setText(e.host + (e.port != 25565 ? ":" + e.port : ""));

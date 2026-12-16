@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.MotdFormatter;
+import com.knmusic321.mcserverfinder.core.Whitelist;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -28,6 +29,12 @@ import java.util.Locale;
 
 /** Dựng thẻ hiển thị kết quả kiểm tra server (dùng lại cho kết quả trong tab Kiểm tra và Lịch sử). */
 public final class ResultRenderer {
+
+    /** Callback khi người dùng chạm chip ghi chú whitelist trên một hàng lịch sử. */
+    public interface WhitelistToggleListener {
+        /** @param newWhitelist 1=CÓ, 0=KHÔNG, 2=Chưa rõ */
+        void onWhitelistChanged(String host, int port, int newWhitelist);
+    }
 
     private ResultRenderer() {
     }
@@ -233,6 +240,17 @@ public final class ResultRenderer {
             card.addView(pluginView, lp);
         }
 
+        // ---- Ghi chú whitelist (nhận diện từ MOTD) ----
+        if (r.whitelist != null) {
+            boolean yes = r.whitelist.intValue() == Whitelist.YES;
+            TextView wlView = Ui.text(c, (yes ? "🔒 Server CÓ whitelist" : "🔓 Server KHÔNG có whitelist")
+                    + " (nhận diện từ MOTD)", 12, yes ? Ui.ONLINE : Ui.INFO);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(c, 8);
+            card.addView(wlView, lp);
+        }
+
         // ---- Biểu tượng server (favicon) ----
         if (r.faviconBase64 != null) {
             try {
@@ -320,7 +338,7 @@ public final class ResultRenderer {
     /** Dựng hàng rút gọn cho lịch sử. */
     public static View renderHistoryRow(Context c, String host, int port, String motdPlain,
                                        String version, int online, int max, boolean up, long timeMs,
-                                       String plugins,
+                                       String plugins, int whitelist, WhitelistToggleListener whitelistListener,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
         LinearLayout row = Ui.row(c);
         row.setBackground(Ui.rounded(Ui.SURFACE, 12, c));
@@ -379,7 +397,56 @@ public final class ResultRenderer {
         SimpleDateFormat fmt = new SimpleDateFormat("HH:mm dd/MM", Locale.getDefault());
         TextView time = Ui.text(c, fmt.format(new Date(timeMs)), 11, Ui.TEXT_FAINT);
         right.addView(time);
+
+        // Chip ghi chú whitelist: chạm để đổi Chưa rõ → CÓ → KHÔNG → Chưa rõ
+        final int[] state = new int[] { Whitelist.normalize(whitelist) };
+        TextView wlChip = new TextView(c);
+        applyWhitelistLabel(c, wlChip, state[0]);
+        wlChip.setPadding(Ui.dp(c, 8), Ui.dp(c, 3), Ui.dp(c, 8), Ui.dp(c, 3));
+        wlChip.setTextSize(10);
+        wlChip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wlp.topMargin = Ui.dp(c, 4);
+        right.addView(wlChip, wlp);
+        if (whitelistListener != null) {
+            wlChip.setClickable(true);
+            wlChip.setFocusable(true);
+            wlChip.setContentDescription("Ghi chú whitelist — chạm để đổi");
+            wlChip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    state[0] = state[0] == Whitelist.UNKNOWN ? Whitelist.YES
+                            : (state[0] == Whitelist.YES ? Whitelist.NO : Whitelist.UNKNOWN);
+                    applyWhitelistLabel(c, wlChip, state[0]);
+                    whitelistListener.onWhitelistChanged(host, port, state[0]);
+                }
+            });
+        }
+
         row.addView(right);
         return row;
+    }
+
+    /** Vẽ chip ghi chú whitelist theo trạng thái. */
+    private static void applyWhitelistLabel(Context c, TextView chip, int whitelist) {
+        String txt;
+        int fg;
+        int bg;
+        if (whitelist == Whitelist.YES) {
+            txt = "🔒 CÓ WHITELIST";
+            fg = Ui.ONLINE;
+            bg = 0x223BA55D;
+        } else if (whitelist == Whitelist.NO) {
+            txt = "🔓 KHÔNG";
+            fg = Ui.INFO;
+            bg = 0x2264B5F6;
+        } else {
+            txt = "❓ CHƯA RÕ";
+            fg = Ui.TEXT_FAINT;
+            bg = 0x14FFFFFF;
+        }
+        chip.setText(txt);
+        chip.setTextColor(fg);
+        chip.setBackground(Ui.roundedStroke(bg, fg, 14, 1, c));
     }
 }

@@ -42,9 +42,11 @@ Mỗi kết quả hiện: địa chỉ `host:port`, nhãn phân loại, nguồn 
 | **Quét mạng** | Quét dải mạng tùy chọn (`192.168.1.0/24`, `192.168.1.10-60`, `192.168.1`) trên các cổng bạn nhập — không giới hạn số đích, lưu ngay Lịch sử |
 | **Quét cổng** | Quét dải/danh sách cổng (`31000-39900`, `25565,25566`, `1-65535`) trên một host — **không giới hạn số cổng**, có log tiến độ, chạm để dừng, lưu ngay Lịch sử |
 | **Nhập tay** | Kiểm tra một địa chỉ cụ thể (tên miền/IPv4/IPv6/`minecraft://…`) — có tra SRV qua DoH |
-| **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`), chia **2 nhóm**: 🟢 CÓ NGƯỜI CHƠI / ⚪ KHÔNG CÓ NGƯỜI CHƠI. Nút **🔄 Reload** kiểm tra lại từng server và **chỉ cập nhật** thông tin (online/người chơi/phiên bản/plugin/thời gian) — **không xóa mục nào**. Chạm để kiểm tra lại, chạm giữ để xóa từng mục, nút **Xóa toàn bộ lịch sử** để xóa hết |
+| **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`), chia **2 nhóm**: 🟢 CÓ NGƯỜI CHƠI / ⚪ KHÔNG CÓ NGƯỜI CHƠI. Nút **🔄 Reload** kiểm tra lại từng server và **chỉ cập nhật** thông tin (online/người chơi/phiên bản/plugin/thời gian) — **không xóa mục nào**, không đụng ghi chú whitelist**. Chip **🔒/🔓/❓ whitelist** bên phải từng dòng: chạm để ghi chú. Chạm dòng để kiểm tra lại, chạm giữ để xóa từng mục, nút **Xóa toàn bộ lịch sử** để xóa hết |
 
 Mọi thẻ kết quả và hàng lịch sử đều có **icon 📋 sao chép nhanh địa chỉ IP** (chạm là sao chép ngay, không cần chạm giữ). Thẻ kết quả còn hiện **🧩 danh sách plugin/mod** mà server công bố (trường JSON `plugins`/`modinfo` — server không công bố thì không hiện).
+
+**Ghi chú whitelist**: app **tự nhận diện từ MOTD** (`Whitelist: ON/OFF`, `⚡ Whitelist bật`, `tắt whitelist`, `no whitelist`… — mã màu `§` được bỏ trước khi dò) và hiện dòng `🔒 Server CÓ whitelist / 🔓 Server KHÔNG có whitelist` trên thẻ kết quả. Trong **Lịch sử**, mỗi dòng có chip **🔒 CÓ WHITELIST / 🔓 KHÔNG / ❓ CHƯA RÕ** — **chạm chip để đổi** (Chưa rõ → CÓ → KHÔNG → Chưa rõ), ghi chú lưu cùng server; **Reload không đụng tới ghi chú đã ghi** (chỉ tự điền khi mục còn "Chưa rõ").
 
 ## Cách hoạt động kỹ thuật
 
@@ -56,6 +58,7 @@ Mọi thẻ kết quả và hàng lịch sử đều có **icon 📋 sao chép n
 - **Log**: `AutoDiscovery.formatFoundLog()` tạo dòng `✔ ONLINE #n: host:port · CÓ NGƯỜI CHƠI x/y · ping · phiên bản · [nguồn]`; đích offline không ghi log.
 - **Sao chép nhanh**: `Ui.copyIconButton()` — nút 📋 trên thẻ kết quả/hàng lịch sử, chạm là sao chép `host[:port]` vào clipboard.
 - **Plugin**: `core/Plugins.extract()` đọc `plugins.modinfo.modList[].modid` / `plugins[]` / `modinfo` từ JSON status (giới hạn 24 tên, loại trùng), `StatusJson.fill()` đổ vào `CheckResult.plugins`; thẻ kết quả hiện `🧩 Plugin (n): …`, `HistoryStore` lưu chuỗi gộp vào lịch sử.
+- **Whitelist**: `core/Whitelist.detect()` dò MOTD bằng regex (ON/OFF/bật/tắt/no…, `CASE_INSENSITIVE + UNICODE_CASE`, bỏ mã `§` trước) → `CheckResult.whitelist` (1/0/null); `HistoryStore.Entry.whitelist` (1=CÓ, 0=KHÔNG, 2=Chưa rõ) lưu trong JSON `wl`, `setWhitelist()` ghi chú tay, `add()` giữ ghi chú cũ khi gộp trùng, `update()` (Reload) chỉ tự điền khi còn "Chưa rõ"; chip `ResultRenderer.applyWhitelistLabel()`. 
 - **Lịch sử 2 nhóm + Reload**: `HistoryTab.refresh()` chia `hasPlayers()` (online + có người chơi) / còn lại; `HistoryStore.update()` cập nhật tại chỗ một mục (không xóa), `reloadAll()` ping lại từng server rồi `update()` + vẽ lại dần.
 - **Thế giới LAN**: `MulticastSocket` join nhóm `224.0.2.60:4445`, lọc `[MOTD]…[/MOTD][AD]port[/AD]`, sau đó ping từng thế giới.
 - Hủy giữa chừng bằng cờ `AtomicBoolean`: quét cổng không giới hạn số cổng (tối đa 1–65535), dò tìm chạy liên tục đến khi bấm DỪNG.
@@ -105,10 +108,11 @@ app/src/main/java/com/knmusic321/mcserverfinder/
 │   ├── NetInfo.java               # Liệt kê mạng LAN / sinh danh sách IP /24
 │   ├── McProtocol.java / VarInt.java / Json.java   # Giao thức Minecraft & JSON parser
 │   ├── StatusJson.java / MotdFormatter.java        # JSON status → CheckResult, MOTD màu §
+│   ├── Plugins.java / Whitelist.java               # Plugin/mod từ JSON + ghi chú whitelist từ MOTD
 │   ├── HostPort.java              # Phân tích "host[:port]" / IPv6 / URL
 │   ├── DohSrvResolver.java        # Tra bản ghi SRV qua DoH
-│   └── CheckResult.java           # Kết quả kiểm tra (+ trường source)
-├── data/HistoryStore.java     # Lịch sử (SharedPreferences, tối đa 50 mục)
+│   └── CheckResult.java           # Kết quả kiểm tra (+ source, plugins, whitelist)
+├── data/HistoryStore.java     # Lịch sử (SharedPreferences, tối đa 200 mục + ghi chú whitelist)
 └── ui/
     ├── MainActivity.java      # 5 tab: Dò tìm, Quét mạng, Quét cổng, Nhập tay, Lịch sử
     ├── DiscoverTab.java       # ★ Tab chính: dò tìm liên tục, khung LOG, lưu ngay vào Lịch sử
@@ -119,13 +123,14 @@ app/src/main/java/com/knmusic321/mcserverfinder/
 app/src/test/java/.../core/
 ├── ProtocolTest.java     # JSON, VarInt, gói tin, StatusJson, MOTD, HostPort, SRV, LAN parse
 ├── NetworkTest.java      # ServerPinger, PortScanner, SubnetScanner, NetInfo (server giả lập loopback)
-├── DiscoveryTest.java    # ★ Phân loại, gộp trùng, sắp xếp, randomPorts/shuffled/planRounds, bộ bài cổng, chế độ liên tục, log
-└── TestSupport.java      # FakeMcServer / SilentServer
+├── DiscoveryTest.java    # ★ Phân loại, gộp trùng, sắp xếp, randomPorts/shuffled/planRounds, bộ bài cổng, chế độ liên tục (tất định), log
+├── WhitelistTest.java    # Nhận diện whitelist từ MOTD (ON/OFF, bật/tắt, mã màu §) + nhãn 3 trạng thái
+└── TestSupport.java      # FakeMcServer (bind cổng tùy chọn) / SilentServer
 ```
 
 ## Kiểm thử
 
-**67 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
+**76 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
 
 - JSON/VarInt/gói tin lỗi cắt, quá khổ
 - Ping server online, đóng sau status, cổng từ chối, server im lặng (timeout), dịch vụ không phải Minecraft

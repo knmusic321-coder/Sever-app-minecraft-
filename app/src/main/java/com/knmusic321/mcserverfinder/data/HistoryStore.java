@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.MotdFormatter;
 import com.knmusic321.mcserverfinder.core.Plugins;
+import com.knmusic321.mcserverfinder.core.Whitelist;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -31,6 +32,9 @@ public final class HistoryStore {
         public long timeMs;
         /** Danh sách plugin/mod đã gộp ("forge 47.2, luckperms 5.4") — rỗng nếu server không công bố. */
         public String plugins = "";
+
+        /** Ghi chú whitelist: 1=CÓ, 0=KHÔNG, 2=Chưa rõ (mặc định). Nhận diện từ MOTD khi thêm mới. */
+        public int whitelist = Whitelist.UNKNOWN;
 
         /** Có người chơi online không (nhóm "Có người chơi"). */
         public boolean hasPlayers() {
@@ -64,6 +68,7 @@ public final class HistoryStore {
                 e.online = o.optBoolean("up", false);
                 e.timeMs = o.optLong("time", 0L);
                 e.plugins = o.optString("plugins", "");
+                e.whitelist = Whitelist.normalize(o.optInt("wl", Whitelist.UNKNOWN));
                 if (e.host.length() > 0) {
                     out.add(e);
                 }
@@ -92,12 +97,18 @@ public final class HistoryStore {
         e.online = r.online;
         e.timeMs = System.currentTimeMillis();
         e.plugins = r.plugins == null ? "" : Plugins.join(r.plugins);
-        // Xóa mục cũ trùng host:port rồi thêm lên đầu
+        int detected = r.whitelist == null ? Whitelist.UNKNOWN
+                : (r.whitelist.intValue() == Whitelist.YES ? Whitelist.YES : Whitelist.NO);
+        e.whitelist = detected;
+        // Xóa mục cũ trùng host:port rồi thêm lên đầu (giữ ghi chú whitelist cũ nếu đã ghi)
         List<Entry> next = new ArrayList<Entry>();
         next.add(e);
         for (int i = 0; i < entries.size(); i++) {
             Entry old = entries.get(i);
             if (old.host.equalsIgnoreCase(e.host) && old.port == e.port) {
+                if (old.whitelist != Whitelist.UNKNOWN) {
+                    e.whitelist = old.whitelist;
+                }
                 continue;
             }
             if (next.size() < MAX_ENTRIES) {
@@ -133,6 +144,10 @@ public final class HistoryStore {
                 if (r.online && r.plugins != null && !r.plugins.isEmpty()) {
                     old.plugins = Plugins.join(r.plugins);
                 }
+                // Chỉ tự điền whitelist khi chưa có ghi chú — KHÔNG đụng ghi chú đã ghi (cả khi Reload)
+                if (old.whitelist == Whitelist.UNKNOWN && r.whitelist != null) {
+                    old.whitelist = r.whitelist.intValue() == Whitelist.YES ? Whitelist.YES : Whitelist.NO;
+                }
                 old.timeMs = System.currentTimeMillis();
                 found = true;
                 break;
@@ -142,6 +157,20 @@ public final class HistoryStore {
             save(entries);
         } else {
             add(r);
+        }
+    }
+
+    /** Ghi chú whitelist cho một server đã có trong lịch sử (1=CÓ, 0=KHÔNG, 2=Chưa rõ). */
+    public synchronized void setWhitelist(String host, int port, int whitelist) {
+        int wl = Whitelist.normalize(whitelist);
+        List<Entry> entries = list();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            if (e.host.equalsIgnoreCase(host) && e.port == port) {
+                e.whitelist = wl;
+                save(entries);
+                return;
+            }
         }
     }
 
@@ -184,6 +213,7 @@ public final class HistoryStore {
                 if (e.plugins != null && e.plugins.length() > 0) {
                     o.put("plugins", e.plugins);
                 }
+                o.put("wl", e.whitelist);
                 arr.put(o);
             }
             prefs.edit().putString(KEY, arr.toString()).apply();

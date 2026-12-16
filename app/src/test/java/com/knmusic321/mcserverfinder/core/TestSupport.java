@@ -28,9 +28,16 @@ final class TestSupport {
         final CountDownLatch started = new CountDownLatch(1);
 
         FakeMcServer(String statusJson, boolean respondToPing) throws IOException {
+            this(statusJson, respondToPing, 0);
+        }
+
+        /** fixedPort > 0: bind đúng cổng đó (dùng cho test tất định với bộ bài cổng seed cố định). */
+        FakeMcServer(String statusJson, boolean respondToPing, int fixedPort) throws IOException {
             this.statusJson = statusJson;
             this.respondToPing = respondToPing;
-            this.server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+            this.server = fixedPort > 0
+                    ? new ServerSocket(fixedPort, 8, InetAddress.getByName("127.0.0.1"))
+                    : new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
             this.thread = new Thread(new Runnable() {
                 public void run() {
                     serve();

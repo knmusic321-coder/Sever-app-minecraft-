@@ -404,7 +404,14 @@ public class DiscoveryTest {
 
     @Test
     public void continuousModeScansWithoutLimitUntilCancelled() throws Exception {
-        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        // Tất định: tính trước cổng sẽ được rút ở vòng 2 (bộ bài xáo bằng seed 12345 —
+        // rng chưa bị dùng trước runLanContinuous nên chuỗi rút giống hệt) rồi bind
+        // server giả lập vào đúng cổng đó để vòng quét liên tục chắc chắn tìm thấy.
+        Random probeRng = new Random(12345L);
+        List<Integer> probeDeck = AutoDiscovery.shuffledPortDeck(probeRng);
+        int targetPort = AutoDiscovery.drawPorts(probeDeck, 1,
+                AutoDiscovery.toPortList(AutoDiscovery.LAN_PORTS)).get(0).intValue();
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true, targetPort);
         try {
             final int port = srv.port();
             AutoDiscovery.Options o = new AutoDiscovery.Options();
@@ -456,12 +463,12 @@ public class DiscoveryTest {
             worker.setDaemon(true);
             worker.start();
 
-            // Chờ nhận được server giả lập trong vòng quét liên tục (vòng 1 quét cổng phổ biến + 1 cổng ngẫu nhiên)
+            // Vòng 1: cổng phổ biến 25565–25570; vòng 2 rút đúng targetPort → tìm thấy server giả lập
             long deadline = System.currentTimeMillis() + 8000;
             while (onFoundCount.get() == 0 && System.currentTimeMillis() < deadline) {
                 Thread.sleep(50);
             }
-            // để chạy thêm ít nhất 3 vòng nữa (mỗi vòng chỉ có 2 đích: 25565..25570 = 6 cổng + 1 ngẫu nhiên)
+            // chạy thêm vài vòng nữa (mỗi vòng rút 1 cổng ngẫu nhiên mới) rồi mới hủy
             long deadline2 = System.currentTimeMillis() + 4000;
             while (stages.get() < 4 && System.currentTimeMillis() < deadline2) {
                 Thread.sleep(50);

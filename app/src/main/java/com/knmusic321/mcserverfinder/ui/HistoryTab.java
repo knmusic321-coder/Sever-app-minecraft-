@@ -8,6 +8,7 @@ import android.widget.TextView;
 
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.ServerPinger;
+import com.knmusic321.mcserverfinder.core.Whitelist;
 import com.knmusic321.mcserverfinder.data.HistoryStore;
 
 import java.util.ArrayList;
@@ -46,7 +47,9 @@ public final class HistoryTab {
 
         root.addView(Ui.text(c, "Lịch sử", 20, Ui.TEXT, true));
         TextView hint = Ui.text(c, "Mọi server dò được tự lưu vào đây, chia 2 nhóm: có người chơi / không có người chơi. "
-                + "Nút Reload cập nhật lại trạng thái từng server (chỉ cập nhật, không xóa).",
+                + "Nút Reload cập nhật lại trạng thái từng server (chỉ cập nhật, không xóa).\n"
+                + "Chạm chip 🔒/🔓/❓ bên phải từng dòng để ghi chú whitelist (Chưa rõ → CÓ → KHÔNG); "
+                + "app tự nhận diện từ MOTD khi lưu.",
                 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -149,7 +152,16 @@ public final class HistoryTab {
         for (int i = 0; i < items.size(); i++) {
             final HistoryStore.Entry e = items.get(i);
             View row = ResultRenderer.renderHistoryRow(c, e.host, e.port, e.motdPlain, e.versionName,
-                    e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins,
+                    e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins, e.whitelist,
+                    new ResultRenderer.WhitelistToggleListener() {
+                        public void onWhitelistChanged(String host, int port, int wl) {
+                            // Ghi chú whitelist — chỉ cập nhật ghi chú, không xóa/thay đổi mục khác
+                            activity.getHistory().setWhitelist(host, port, wl);
+                            android.widget.Toast.makeText(activity,
+                                    "Đã ghi chú " + host + ":" + port + " — " + Whitelist.label(wl),
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    },
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             activity.openCheckWithAddress(e.host + (e.port != 25565 ? ":" + e.port : ""));

@@ -64,6 +64,7 @@ public final class StatusJson {
             }
         }
         r.motdLegacy = descriptionToLegacy(m.get("description"));
+        r.whitelist = Whitelist.detect(r.motdLegacy);
         List<String> plugins = Plugins.extract(m);
         for (int i = 0; i < plugins.size(); i++) {
             r.plugins.add(plugins.get(i));
