@@ -145,6 +145,7 @@ public final class CheckTab {
             for (int i = 0; i < max; i++) {
                 final HistoryStore.Entry e = entries.get(i);
                 View row = ResultRenderer.renderHistoryRow(c, e,
+                        activity.getScannedStore().wasScanned(e.host, e.port),
                         new ResultRenderer.WhitelistToggleListener() {
                             public void onWhitelistChanged(String host, int port, int wl) {
                                 activity.getHistory().setWhitelist(host, port, wl);
@@ -276,7 +277,8 @@ public final class CheckTab {
                         button.setText("Kiểm tra");
                         resultArea.removeAllViews();
                         resultArea.addView(ResultRenderer.render(activity, r,
-                                activity.getHistory().isStarred(r.host, r.port)));
+                                activity.getHistory().isStarred(r.host, r.port),
+                                activity.getScannedStore().wasScanned(r.host, r.port)));
                         if (r.online) {
                             status.setText("Kiểm tra hoàn tất — server ONLINE");
                             status.setTextColor(Ui.ONLINE);

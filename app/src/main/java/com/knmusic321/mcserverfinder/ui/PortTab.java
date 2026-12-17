@@ -61,7 +61,9 @@ public final class PortTab {
         scroll.addView(root);
 
         root.addView(Ui.text(c, "Quét cổng", 20, Ui.TEXT, true));
-        TextView hint = Ui.text(c, "Quét nhiều cổng trên một địa chỉ để tìm server Minecraft Java — không giới hạn số cổng (có thể quét tới toàn bộ 1–65535).",
+        TextView hint = Ui.text(c, "Quét ĐỦ TỪNG cổng trong dải trên một địa chỉ (không giới hạn số cổng, tới toàn bộ 1–65535), "
+                        + "không bỏ sót — kể cả cổng đã quét ở lần trước vẫn quét lại. Cổng đã từng quét mà nay tìm thấy "
+                        + "server sẽ có dấu ♡ MÀU ĐỎ. Quét chạy với mọi địa chỉ, không yêu cầu đích đang hoạt động.",
                 13, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -293,9 +295,10 @@ public final class PortTab {
             public void run() {
                 final long t0 = System.currentTimeMillis();
                 final long[] lastProgressLog = new long[] { 0L };
-                List<CheckResult> found = PortScanner.scanPorts(hp.host, ports, 128, 250, cancelled,
+                List<CheckResult> found = PortScanner.scanPorts(hp.host, ports, 128, 1000, cancelled,
                         new PortScanner.Callback() {
                             public void onProgress(int done, int totalAll, int foundCount) {
+                                doneCount.set(done);
                                 long now = System.currentTimeMillis();
                                 if (now - lastProgressLog[0] >= 1500) {
                                     lastProgressLog[0] = now;
@@ -322,23 +325,42 @@ public final class PortTab {
 
                             public void onFound(final CheckResult r) {
                                 foundTotal.incrementAndGet();
+                                // ♡ đỏ nếu cổng này đã từng quét ở lần trước (nhưng lần này VẪN quét lại)
+                                final boolean prev = activity.getScannedStore().wasScanned(r.host, r.port);
+                                r.source = "Quét cổng";
                                 // Lưu NGAY vào Lịch sử mọi server tìm được
                                 try {
                                     activity.getHistory().add(r);
                                 } catch (Throwable ignored) {
                                 }
-                                appendLog("✔ ONLINE: " + r.host + ":" + r.port + " · " + r.playersOnline + "/"
-                                        + r.playersMax + " người chơi · " + r.latencyMs + "ms"
-                                        + (r.versionName != null && r.versionName.length() > 0 ? " · " + r.versionName : ""));
+                                appendLog("✔ ONLINE" + (prev ? " ♡" : "") + ": " + r.host + ":" + r.port + " · "
+                                        + r.playersOnline + "/" + r.playersMax + " người chơi · " + r.latencyMs + "ms"
+                                        + (r.versionName != null && r.versionName.length() > 0 ? " · " + r.versionName : "")
+                                        + (prev ? " · ♡ đã từng quét" : ""));
                                 Async.main(new Runnable() {
                                     public void run() {
-                                        resultArea.addView(buildCard(r));
+                                        resultArea.addView(buildCard(r, prev));
                                         resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
                                     }
                                 });
                             }
                         });
                 final int count = found == null ? 0 : found.size();
+                // Ghi nhớ các cổng ĐÃ quét (cho dấu ♡ ở lần sau) — KHÔNG dùng để bỏ sót lần sau.
+                // Quét đủ (không hủy) => covered = total theo định nghĩa (pool chỉ dừng khi hết cổng);
+                // hủy giữa chừng => ước lượng theo số đã báo cáo.
+                int covered = cancelled.get() ? Math.min(doneCount.get(), total) : total;
+                try {
+                    if (covered > 0) {
+                        activity.getScannedStore().markPorts(hp.host,
+                                new ArrayList<Integer>(ports.subList(0, Math.min(covered, ports.size()))));
+                    }
+                } catch (Throwable ignored) {
+                }
+                appendLog("■ Kết thúc: đã quét " + covered + "/" + total + " cổng"
+                        + (covered >= total ? " (đủ 100%, không bỏ sót)" : "") + " · " + count + " server online"
+                        + (count > 0 ? " (đã lưu vào Lịch sử)" : ""));
+                final int coveredFinal = covered;
                 Async.main(new Runnable() {
                     public void run() {
                         boolean wasCancelled = cancelled.get();
@@ -348,15 +370,19 @@ public final class PortTab {
                         progressWrap.setVisibility(View.GONE);
                         resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
                         long secs = (System.currentTimeMillis() - t0) / 1000;
+                        String coverage = "đã quét " + coveredFinal + "/" + total + " cổng"
+                                + (coveredFinal >= total ? " (đủ 100%)" : "");
                         if (wasCancelled) {
                             status.setTextColor(Ui.WARN);
-                            status.setText("Đã dừng sau " + secs + " giây. Tìm thấy " + count + " server (đã lưu vào Lịch sử).");
+                            status.setText("Đã dừng sau " + secs + " giây — " + coverage + " · tìm thấy " + count
+                                    + " server (đã lưu vào Lịch sử).");
                         } else if (count == 0) {
                             status.setTextColor(Ui.TEXT_DIM);
-                            status.setText("Hoàn tất sau " + secs + " giây — không tìm thấy server Minecraft nào trong dải cổng này.");
+                            status.setText("Hoàn tất sau " + secs + " giây — " + coverage
+                                    + ", không tìm thấy server Minecraft nào trong dải này.");
                         } else {
                             status.setTextColor(Ui.ONLINE);
-                            status.setText("Hoàn tất sau " + secs + " giây — tìm thấy " + count
+                            status.setText("Hoàn tất sau " + secs + " giây — " + coverage + " · tìm thấy " + count
                                     + " server (đã lưu vào Lịch sử).");
                         }
                     }
@@ -372,8 +398,9 @@ public final class PortTab {
         progressFill.setLayoutParams(lp);
     }
 
-    private View buildCard(final CheckResult r) {
-        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port));
+    private View buildCard(final CheckResult r, boolean scannedBefore) {
+        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port),
+                scannedBefore);
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

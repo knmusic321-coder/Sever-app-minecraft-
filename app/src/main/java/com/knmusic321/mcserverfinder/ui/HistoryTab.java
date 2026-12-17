@@ -210,6 +210,7 @@ public final class HistoryTab {
         for (int i = 0; i < items.size(); i++) {
             final HistoryStore.Entry e = items.get(i);
             View row = ResultRenderer.renderHistoryRow(c, e,
+                    activity.getScannedStore().wasScanned(e.host, e.port),
                     new ResultRenderer.WhitelistToggleListener() {
                         public void onWhitelistChanged(String host, int port, int wl) {
                             // Ghi chú whitelist — chỉ cập nhật ghi chú, không xóa/thay đổi mục khác

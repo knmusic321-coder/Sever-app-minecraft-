@@ -445,7 +445,8 @@ public final class DiscoverTab {
     }
 
     private View buildCard(final CheckResult r) {
-        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port));
+        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port),
+                activity.getScannedStore().wasScanned(r.host, r.port));
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

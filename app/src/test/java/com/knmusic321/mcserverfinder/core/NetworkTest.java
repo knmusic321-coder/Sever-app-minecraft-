@@ -158,6 +158,63 @@ public class NetworkTest {
         assertEquals(0, found.size());
     }
 
+    /** Bao phủ: quét ĐỦ từng cổng trong dải lớn, server hoạt động ở GIỮA dải không được bỏ sót. */
+    @Test
+    public void scanPortsProbesEveryPortAndFindsActiveServerInLargeRange() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            int active = srv.port();
+            List<Integer> ports = new ArrayList<Integer>();
+            int lo = Math.max(1, active - 200);
+            int hi = Math.min(65535, active + 200);
+            for (int p = lo; p <= hi; p++) {
+                ports.add(Integer.valueOf(p));
+            }
+            final AtomicInteger progressCalls = new AtomicInteger(0);
+            final List<Integer> foundPorts = new ArrayList<Integer>();
+            List<CheckResult> found = PortScanner.scanPorts("127.0.0.1", ports, 32, 400,
+                    new AtomicBoolean(false), new PortScanner.Callback() {
+                        public void onProgress(int done, int total, int foundCount) {
+                            progressCalls.incrementAndGet();
+                        }
+
+                        public void onFound(CheckResult result) {
+                            synchronized (foundPorts) {
+                                foundPorts.add(Integer.valueOf(result.port));
+                            }
+                        }
+                    });
+            // Mỗi cổng báo cáo đúng 1 lần => không bỏ sót cổng nào trong dải
+            assertEquals(ports.size(), progressCalls.get());
+            // Server đang hoạt động ở giữa dải PHẢI xuất hiện trong kết quả
+            assertTrue("server hoạt động phải được tìm thấy", foundPorts.contains(Integer.valueOf(active)));
+            assertTrue(found.size() >= 1);
+        } finally {
+            srv.close();
+        }
+    }
+
+    /** Không có gì hoạt động vẫn phải quét ĐỦ từng cổng (không ràng buộc "phải hoạt động mới quét"). */
+    @Test
+    public void scanPortsProbesEveryPortEvenWhenNothingIsActive() {
+        List<Integer> ports = new ArrayList<Integer>();
+        for (int p = 45000; p <= 45299; p++) {
+            ports.add(Integer.valueOf(p));
+        }
+        final AtomicInteger progressCalls = new AtomicInteger(0);
+        List<CheckResult> found = PortScanner.scanPorts("127.0.0.1", ports, 32, 300,
+                new AtomicBoolean(false), new PortScanner.Callback() {
+                    public void onProgress(int done, int total, int foundCount) {
+                        progressCalls.incrementAndGet();
+                    }
+
+                    public void onFound(CheckResult result) {
+                    }
+                });
+        assertEquals(300, progressCalls.get());
+        assertEquals(0, found.size());
+    }
+
     // ---------------- SubnetScanner ----------------
 
     @Test
@@ -179,6 +236,44 @@ public class NetworkTest {
             assertEquals(1, found.size());
             assertEquals(srv.port(), found.get(0).port);
             assertEquals(1, foundCb.get());
+        } finally {
+            srv.close();
+        }
+    }
+
+    /** Bao phủ đa-IP: mọi cặp IP × cổng đều bị quét — không bỏ sót IP nào. */
+    @Test
+    public void subnetScannerProbesEveryHostPortPairWithoutSkipping() throws Exception {
+        TestSupport.FakeMcServer srv = new TestSupport.FakeMcServer(TestSupport.sampleStatusJson(), true);
+        try {
+            int active = srv.port();
+            List<String> hosts = Arrays.asList("127.0.0.1", "127.0.0.2");
+            List<Integer> ports = new ArrayList<Integer>();
+            int lo = Math.max(1, active - 50);
+            int hi = Math.min(65535, active + 50);
+            for (int p = lo; p <= hi; p++) {
+                ports.add(Integer.valueOf(p));
+            }
+            final int totalExpected = hosts.size() * ports.size();
+            final AtomicInteger progressCalls = new AtomicInteger(0);
+            final List<String> foundKeys = new ArrayList<String>();
+            List<CheckResult> found = SubnetScanner.scan(hosts, ports, 16, 400, new AtomicBoolean(false),
+                    new SubnetScanner.Callback() {
+                        public void onProgress(int done, int total, int foundCount) {
+                            progressCalls.incrementAndGet();
+                        }
+
+                        public void onFound(CheckResult result) {
+                            synchronized (foundKeys) {
+                                foundKeys.add(result.host + ":" + result.port);
+                            }
+                        }
+                    });
+            // Mọi cặp (IP, cổng) báo cáo đúng 1 lần => không bỏ sót IP/cổng nào
+            assertEquals(totalExpected, progressCalls.get());
+            assertTrue("server trên 127.0.0.1 phải được tìm thấy",
+                    foundKeys.contains("127.0.0.1:" + active));
+            assertFalse("127.0.0.2 không có server", foundKeys.contains("127.0.0.2:" + active));
         } finally {
             srv.close();
         }

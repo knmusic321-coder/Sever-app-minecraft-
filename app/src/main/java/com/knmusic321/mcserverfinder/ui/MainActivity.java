@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.knmusic321.mcserverfinder.data.HistoryStore;
+import com.knmusic321.mcserverfinder.data.ScannedStore;
 
 /**
  * Màn hình chính với 5 tab:
@@ -25,6 +26,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_TAB = "tab";
 
     private HistoryStore history;
+    private ScannedStore scannedStore;
     private DiscoverTab discoverTab;
     private ScanTab scanTab;
     private PortTab portTab;
@@ -47,6 +49,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         history = new HistoryStore(this);
+        scannedStore = new ScannedStore(this);
         discoverTab = new DiscoverTab(this);
         scanTab = new ScanTab(this);
         portTab = new PortTab(this);
@@ -121,6 +124,11 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putInt(STATE_TAB, current);
+    }
+
+    /** Các (host, cổng) đã từng quét — dùng để vẽ dấu ♡ đỏ (chỉ hiển thị, không bỏ sót lần sau). */
+    public ScannedStore getScannedStore() {
+        return scannedStore;
     }
 
     public HistoryStore getHistory() {

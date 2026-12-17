@@ -45,13 +45,23 @@ public final class ResultRenderer {
     private ResultRenderer() {
     }
 
-    /** Dựng thẻ kết quả đầy đủ (không biết trạng thái ⭐). */
+    /** Dựng thẻ kết quả đầy đủ (không biết ⭐/♡). */
     public static View render(Context c, final CheckResult r) {
-        return render(c, r, false);
+        return render(c, r, false, false);
     }
 
-    /** Dựng thẻ kết quả đầy đủ; {@code starred} = server đã được đánh dấu ⭐ (tiền tố ⭐ trước địa chỉ). */
+    /** Dựng thẻ kết quả đầy đủ; {@code starred} = đã đánh dấu ⭐. */
     public static View render(Context c, final CheckResult r, boolean starred) {
+        return render(c, r, starred, false);
+    }
+
+    /**
+     * Dựng thẻ kết quả đầy đủ.
+     *
+     * @param starred       server đã được đánh dấu ⭐ yêu thích
+     * @param scannedBefore cổng này đã từng được quét ở lần trước → tiền tố ♡ MÀU ĐỎ
+     */
+    public static View render(Context c, final CheckResult r, boolean starred, boolean scannedBefore) {
         LinearLayout card = Ui.card(c);
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -65,8 +75,9 @@ public final class ResultRenderer {
         dotLp.rightMargin = Ui.dp(c, 8);
         head.addView(dot, dotLp);
 
-        TextView hostView = Ui.text(c, (starred ? "⭐ " : "") + r.host + ":" + r.port, 16,
-                starred ? Ui.WARN : Ui.TEXT, true);
+        TextView hostView = Ui.text(c,
+                (scannedBefore ? "♡ " : "") + (starred ? "⭐ " : "") + r.host + ":" + r.port, 16,
+                scannedBefore ? Ui.OFFLINE : (starred ? Ui.WARN : Ui.TEXT), true);
         hostView.setSingleLine(true);
         hostView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -348,7 +359,7 @@ public final class ResultRenderer {
     }
 
     /** Dựng hàng rút gọn cho lịch sử. */
-    public static View renderHistoryRow(Context c, HistoryStore.Entry e,
+    public static View renderHistoryRow(Context c, HistoryStore.Entry e, boolean scannedBefore,
                                        WhitelistToggleListener whitelistListener,
                                        StarToggleListener starListener,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
@@ -396,8 +407,9 @@ public final class ResultRenderer {
 
         LinearLayout col = Ui.column(c);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView title = Ui.text(c, (starred[0] ? "⭐ " : "") + host + ":" + port, 14,
-                starred[0] ? Ui.WARN : Ui.TEXT, true);
+        TextView title = Ui.text(c,
+                (scannedBefore ? "♡ " : "") + (starred[0] ? "⭐ " : "") + host + ":" + port, 14,
+                scannedBefore ? Ui.OFFLINE : (starred[0] ? Ui.WARN : Ui.TEXT), true);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         col.addView(title);

@@ -193,7 +193,7 @@ public final class ScanTab {
             hosts = NetInfo.hostsIn24(nets.get(0).prefix24);
             ports.add(Integer.valueOf(25565));
             threads = 48;
-            timeoutMs = 400;
+            timeoutMs = 800;
         } else {
             hosts = NetInfo.parseRange(networkInput.getText().toString());
             if (hosts.isEmpty()) {
@@ -220,7 +220,7 @@ public final class ScanTab {
                 ports.add(Integer.valueOf(25565));
             }
             threads = 64;
-            timeoutMs = 250;
+            timeoutMs = 600;
         }
 
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -240,6 +240,7 @@ public final class ScanTab {
         progressWrap.setVisibility(View.VISIBLE);
         setProgress(0f);
 
+        final int[] coveredRef = new int[1];
         Async.io(new Runnable() {
             public void run() {
                 final long start = System.currentTimeMillis();
@@ -247,6 +248,7 @@ public final class ScanTab {
                     private long lastUi = 0;
 
                     public void onProgress(int done, int total, int found) {
+                        coveredRef[0] = done;
                         long now = System.currentTimeMillis();
                         if (now - lastUi < 120 && done < total) {
                             return;
@@ -270,6 +272,9 @@ public final class ScanTab {
                     }
 
                     public void onFound(final CheckResult r) {
+                        // ♡ đỏ nếu đích này đã từng quét ở lần trước (nhưng lần này VẪN quét lại)
+                        final boolean prev = activity.getScannedStore().wasScanned(r.host, r.port);
+                        r.source = "Quét mạng";
                         // Lưu NGAY vào Lịch sử mọi server tìm được
                         try {
                             activity.getHistory().add(r);
@@ -277,12 +282,23 @@ public final class ScanTab {
                         }
                         Async.main(new Runnable() {
                             public void run() {
-                                resultArea.addView(buildFoundCard(r));
+                                resultArea.addView(buildFoundCard(r, prev));
                                 resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
                             }
                         });
                     }
                 });
+                final int totalTargets = hosts.size() * ports.size();
+                // Ghi nhớ host đã quét (cho ♡ ở lần sau) — CHỈ khi quét đủ; KHÔNG dùng để bỏ sót lần sau
+                if (!cancelled.get()) {
+                    try {
+                        for (int i = 0; i < hosts.size(); i++) {
+                            activity.getScannedStore().markPorts(hosts.get(i), ports);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final int coveredFinal = cancelled.get() ? Math.min(coveredRef[0], totalTargets) : totalTargets;
                 Async.main(new Runnable() {
                     public void run() {
                         boolean wasCancelled = cancelled.get();
@@ -294,16 +310,19 @@ public final class ScanTab {
                         int n = resultArea.getChildCount();
                         resultTitle.setText("KẾT QUẢ (" + n + ")");
                         long secs = (System.currentTimeMillis() - start) / 1000;
+                        String coverage = "đã quét " + coveredFinal + "/" + totalTargets + " đích (IP × cổng)"
+                                + (coveredFinal >= totalTargets ? " — đủ 100%, không bỏ sót" : "");
                         if (wasCancelled) {
                             status.setTextColor(Ui.WARN);
-                            status.setText("Đã hủy sau " + secs + " giây. Tìm thấy " + n + " server.");
+                            status.setText("Đã hủy sau " + secs + " giây — " + coverage + " · tìm thấy " + n + " server.");
                         } else if (n == 0) {
                             status.setTextColor(Ui.TEXT_DIM);
-                            status.setText("Hoàn tất sau " + secs + " giây — không tìm thấy server Minecraft Java nào. "
-                                    + "Hãy chắc chắn điện thoại và server cùng mạng Wi-Fi và server đã bật cổng LAN.");
+                            status.setText("Hoàn tất sau " + secs + " giây — " + coverage
+                                    + ", không tìm thấy server Minecraft Java nào.");
                         } else {
                             status.setTextColor(Ui.ONLINE);
-                            status.setText("Hoàn tất sau " + secs + " giây — tìm thấy " + n + " server. Chạm vào kết quả để kiểm tra chi tiết.");
+                            status.setText("Hoàn tất sau " + secs + " giây — " + coverage + " · tìm thấy " + n
+                                    + " server. Chạm vào kết quả để kiểm tra chi tiết.");
                         }
                     }
                 });
@@ -318,8 +337,9 @@ public final class ScanTab {
         progressFill.setLayoutParams(lp);
     }
 
-    private View buildFoundCard(final CheckResult r) {
-        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port));
+    private View buildFoundCard(final CheckResult r, boolean scannedBefore) {
+        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port),
+                scannedBefore);
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

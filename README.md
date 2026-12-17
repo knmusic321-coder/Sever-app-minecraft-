@@ -40,7 +40,7 @@ Mỗi kết quả hiện: địa chỉ `host:port`, nhãn phân loại, nguồn 
 | Tab | Chức năng |
 |---|---|
 | **Quét mạng** | Quét dải mạng tùy chọn (`192.168.1.0/24`, `192.168.1.10-60`, `192.168.1`) trên các cổng bạn nhập — không giới hạn số đích, lưu ngay Lịch sử |
-| **Quét cổng** | Quét dải/danh sách cổng (`31000-39900`, `25565,25566`, `1-65535`) trên một host — **không giới hạn số cổng**, có log tiến độ, chạm để dừng, lưu ngay Lịch sử |
+| **Quét cổng** | Quét dải/danh sách cổng (`31000-39900`, `25565,25566`, `1-65535`) trên một host — **không giới hạn số cổng, quét ĐỦ từng cổng trong dải, không bỏ sót** (kể cả cổng đã quét lần trước vẫn quét lại); timeout 1000ms để server hoạt động không bị bỏ lỡ; cổng đã từng quét mà nay tìm thấy server hiện **♡ đỏ**; log + trạng thái "đã quét N/N (đủ 100%)", chạm để dừng, lưu ngay Lịch sử |
 | **Nhập tay** | Kiểm tra một địa chỉ cụ thể (tên miền/IPv4/IPv6/`minecraft://…`) — có tra SRV qua DoH |
 | **Lịch sử** | Tự lưu mọi server dò được (tối đa 200 mục, gộp trùng `host:port`), chia **2 nhóm**: 🟢 CÓ NGƯỜI CHƠI / ⚪ KHÔNG CÓ NGƯỜI CHƠI. Nút **🔄 Reload** kiểm tra lại từng server và **chỉ cập nhật** thông tin (online/người chơi/phiên bản/plugin/thời gian) — **không xóa mục nào**, không đụng ghi chú whitelist**. Chip **🔒/🔓/❓ whitelist** bên phải từng dòng: chạm để ghi chú; nút **⭐/☆** bên trái: chạm để đánh dấu yêu thích (sao lên đầu nhóm, có nút lọc "chỉ hiện đã sao"). Chạm dòng để kiểm tra lại, chạm giữ để xóa từng mục, nút **Xóa toàn bộ lịch sử** để xóa hết |
 
@@ -61,6 +61,7 @@ Mọi thẻ kết quả và hàng lịch sử đều có **icon 📋 sao chép n
 - **Sao chép nhanh**: `Ui.copyIconButton()` — nút 📋 trên thẻ kết quả/hàng lịch sử, chạm là sao chép `host[:port]` vào clipboard.
 - **Plugin**: `core/Plugins.extract()` đọc `plugins.modinfo.modList[].modid` / `plugins[]` / `modinfo` từ JSON status (giới hạn 24 tên, loại trùng), `StatusJson.fill()` đổ vào `CheckResult.plugins`; thẻ kết quả hiện `🧩 Plugin (n): …`, `HistoryStore` lưu chuỗi gộp vào lịch sử.
 - **Sao yêu thích**: `HistoryStore.Entry.starred` (JSON `star`), `setStarred()/isStarred()/countStarred()`; `add()` giữ sao khi gộp trùng, `update()` (Reload) không đụng; `ResultRenderer.render(c, r, starred)` tiền tố ⭐, hàng lịch sử nút ⭐/☆ (`StarToggleListener`); `HistoryTab` sắp sao lên đầu nhóm + nút lọc "chỉ hiện đã sao".
+- **Dấu ♡ đã từng quét**: `core/ScannedRanges` (gộp/kiểm tra khoảng `[lo,hi]`, nén danh sách cổng thành khoảng — thuần Java, có test) + `data/ScannedStore` (SharedPreferences `mc_finder_scanned`, host → khoảng đã gộp, tối đa 300 host). Quét cổng ghi nhớ sau khi quét (đủ ⇒ cả dải, hủy ⇒ phần đã quét), Quét mạng ghi nhớ từng host khi quét đủ; thẻ kết quả/hàng lịch sử có tiền tố **♡ đỏ** nếu đích đã từng quét. Dữ liệu CHỈ để hiển thị — lần sau vẫn quét lại toàn bộ. Timeout: Quét cổng 250→1000ms, Quét mạng 250→600ms (LAN nhanh 400→800ms) để server hoạt động không bị bỏ sót do trễ.
 - **Whitelist**: `core/Whitelist.detect()` dò MOTD bằng regex (ON/OFF/bật/tắt/no…, `CASE_INSENSITIVE + UNICODE_CASE`, bỏ mã `§` trước) → `CheckResult.whitelist` (1/0/null); `HistoryStore.Entry.whitelist` (1=CÓ, 0=KHÔNG, 2=Chưa rõ) lưu trong JSON `wl`, `setWhitelist()` ghi chú tay, `add()` giữ ghi chú cũ khi gộp trùng, `update()` (Reload) chỉ tự điền khi còn "Chưa rõ"; chip `ResultRenderer.applyWhitelistLabel()`. 
 - **Lịch sử 2 nhóm + Reload**: `HistoryTab.refresh()` chia `hasPlayers()` (online + có người chơi) / còn lại; `HistoryStore.update()` cập nhật tại chỗ một mục (không xóa), `reloadAll()` ping lại từng server rồi `update()` + vẽ lại dần.
 - **Thế giới LAN**: `MulticastSocket` join nhóm `224.0.2.60:4445`, lọc `[MOTD]…[/MOTD][AD]port[/AD]`, sau đó ping từng thế giới.
@@ -112,10 +113,12 @@ app/src/main/java/com/knmusic321/mcserverfinder/
 │   ├── McProtocol.java / VarInt.java / Json.java   # Giao thức Minecraft & JSON parser
 │   ├── StatusJson.java / MotdFormatter.java        # JSON status → CheckResult, MOTD màu §
 │   ├── Plugins.java / Whitelist.java               # Plugin/mod từ JSON + ghi chú whitelist từ MOTD
+│   ├── ScannedRanges.java                          # Khoảng cổng đã quét (dấu ♡) — gộp/kiểm tra khoảng
 │   ├── HostPort.java              # Phân tích "host[:port]" / IPv6 / URL
 │   ├── DohSrvResolver.java        # Tra bản ghi SRV qua DoH
 │   └── CheckResult.java           # Kết quả kiểm tra (+ source, plugins, whitelist)
 ├── data/HistoryStore.java     # Lịch sử (tối đa 200 mục, ghi chú whitelist + sao yêu thích)
+├── data/ScannedStore.java     # Các (host, cổng) đã từng quét → vẽ ♡ đỏ (chỉ hiển thị)
 └── ui/
     ├── MainActivity.java      # 5 tab: Dò tìm, Quét mạng, Quét cổng, Nhập tay, Lịch sử
     ├── DiscoverTab.java       # ★ Tab chính: dò tìm liên tục, khung LOG, lưu ngay vào Lịch sử
@@ -128,12 +131,13 @@ app/src/test/java/.../core/
 ├── NetworkTest.java      # ServerPinger, PortScanner, SubnetScanner, NetInfo (server giả lập loopback)
 ├── DiscoveryTest.java    # ★ Phân loại, gộp trùng, sắp xếp, randomPorts/shuffled/planRounds, bộ bài cổng, chế độ liên tục (tất định), log
 ├── WhitelistTest.java    # Nhận diện whitelist từ MOTD (ON/OFF, bật/tắt, mã màu §) + nhãn 3 trạng thái
+├── ScannedRangesTest.java # Khoảng cổng đã quét: gộp khoảng chồng/liền kề, bao phủ biên, nén danh sách cổng
 └── TestSupport.java      # FakeMcServer (bind cổng tùy chọn) / SilentServer
 ```
 
 ## Kiểm thử
 
-**76 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
+**83 unit test** (JUnit 4), không cần mạng ngoài (server Minecraft giả lập trên `127.0.0.1`):
 
 - JSON/VarInt/gói tin lỗi cắt, quá khổ
 - Ping server online, đóng sau status, cổng từ chối, server im lặng (timeout), dịch vụ không phải Minecraft
@@ -144,6 +148,8 @@ app/src/test/java/.../core/
 - **Liên tục**: `continuousModeScansWithoutLimitUntilCancelled` — chạy nhiều vòng không tự dừng, tìm được server giả lập, chỉ kết thúc khi bị hủy, có log tổng kết vòng
 - **Log**: đích offline bị bỏ qua hoàn toàn (không log timeout/từ chối), chỉ log server ONLINE `✔ ONLINE #n …`
 - **Plugin**: trích xuất từ `plugins.modinfo.modList` (có version), từ mảng `plugins[]`, loại trùng theo tên, giới hạn 24; `join/split` lưu lịch sử không mất tên
+- **Whitelist**: nhận diện ON/OFF/bật/tắt/no/không có (kể cả mã màu `§`, hoa thường, tiếng Việt), từ khóa mập mờ → CÓ, không nhắc tới → null; StatusJson đổ vào CheckResult
+- **Bao phủ quét**: `scanPortsProbesEveryPortAndFindsActiveServerInLargeRange` (dải 401 cổng có server ở giữa → mọi cổng báo cáo đúng 1 lần, server tìm thấy), `scanPortsProbesEveryPortEvenWhenNothingIsActive` (300 cổng không gì hoạt động → vẫn quét đủ, 0 kết quả), `subnetScannerProbesEveryHostPortPairWithoutSkipping` (2 IP × 101 cổng = 202 đích, không bỏ sót cặp nào)
 
 ## Giới hạn đã biết
 
