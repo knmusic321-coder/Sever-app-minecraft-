@@ -21,6 +21,7 @@ import android.widget.TextView;
 import com.knmusic321.mcserverfinder.core.CheckResult;
 import com.knmusic321.mcserverfinder.core.MotdFormatter;
 import com.knmusic321.mcserverfinder.core.Whitelist;
+import com.knmusic321.mcserverfinder.data.HistoryStore;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -36,11 +37,21 @@ public final class ResultRenderer {
         void onWhitelistChanged(String host, int port, int newWhitelist);
     }
 
+    /** Callback khi người dùng chạm nút ⭐ để đánh dấu / bỏ đánh dấu server. */
+    public interface StarToggleListener {
+        void onStarChanged(String host, int port, boolean starred);
+    }
+
     private ResultRenderer() {
     }
 
-    /** Dựng thẻ kết quả đầy đủ. */
+    /** Dựng thẻ kết quả đầy đủ (không biết trạng thái ⭐). */
     public static View render(Context c, final CheckResult r) {
+        return render(c, r, false);
+    }
+
+    /** Dựng thẻ kết quả đầy đủ; {@code starred} = server đã được đánh dấu ⭐ (tiền tố ⭐ trước địa chỉ). */
+    public static View render(Context c, final CheckResult r, boolean starred) {
         LinearLayout card = Ui.card(c);
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -54,7 +65,8 @@ public final class ResultRenderer {
         dotLp.rightMargin = Ui.dp(c, 8);
         head.addView(dot, dotLp);
 
-        TextView hostView = Ui.text(c, r.host + ":" + r.port, 16, Ui.TEXT, true);
+        TextView hostView = Ui.text(c, (starred ? "⭐ " : "") + r.host + ":" + r.port, 16,
+                starred ? Ui.WARN : Ui.TEXT, true);
         hostView.setSingleLine(true);
         hostView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -336,10 +348,13 @@ public final class ResultRenderer {
     }
 
     /** Dựng hàng rút gọn cho lịch sử. */
-    public static View renderHistoryRow(Context c, String host, int port, String motdPlain,
-                                       String version, int online, int max, boolean up, long timeMs,
-                                       String plugins, int whitelist, WhitelistToggleListener whitelistListener,
+    public static View renderHistoryRow(Context c, HistoryStore.Entry e,
+                                       WhitelistToggleListener whitelistListener,
+                                       StarToggleListener starListener,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
+        final String host = e.host;
+        final int port = e.port;
+        boolean up = e.online;
         LinearLayout row = Ui.row(c);
         row.setBackground(Ui.rounded(Ui.SURFACE, 12, c));
         row.setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
@@ -347,6 +362,30 @@ public final class ResultRenderer {
         row.setOnClickListener(onClick);
         if (onLongClick != null) {
             row.setOnLongClickListener(onLongClick);
+        }
+
+        // Nút ĐÁNH DẤU ⭐ / ☆ (chạm để bật/tắt yêu thích)
+        final boolean[] starred = new boolean[] { e.starred };
+        TextView starBtn = new TextView(c);
+        applyStarLabel(c, starBtn, starred[0]);
+        starBtn.setPadding(Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
+        starBtn.setTextSize(16);
+        starBtn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams starLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        starLp.rightMargin = Ui.dp(c, 6);
+        row.addView(starBtn, starLp);
+        if (starListener != null) {
+            starBtn.setClickable(true);
+            starBtn.setFocusable(true);
+            starBtn.setContentDescription("Đánh dấu ⭐ yêu thích — chạm để bật/tắt");
+            starBtn.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    starred[0] = !starred[0];
+                    applyStarLabel(c, starBtn, starred[0]);
+                    starListener.onStarChanged(host, port, starred[0]);
+                }
+            });
         }
 
         View dot = new View(c);
@@ -357,14 +396,15 @@ public final class ResultRenderer {
 
         LinearLayout col = Ui.column(c);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView title = Ui.text(c, host + ":" + port, 14, Ui.TEXT, true);
+        TextView title = Ui.text(c, (starred[0] ? "⭐ " : "") + host + ":" + port, 14,
+                starred[0] ? Ui.WARN : Ui.TEXT, true);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         col.addView(title);
         String sub;
         if (up) {
-            sub = (motdPlain == null || motdPlain.length() == 0 ? "(không có MOTD)" : motdPlain)
-                    + (version != null && version.length() > 0 ? "  •  " + version : "");
+            sub = (e.motdPlain == null || e.motdPlain.length() == 0 ? "(không có MOTD)" : e.motdPlain)
+                    + (e.versionName != null && e.versionName.length() > 0 ? "  •  " + e.versionName : "");
         } else {
             sub = "Ngoại tuyến lần kiểm tra gần nhất";
         }
@@ -372,8 +412,8 @@ public final class ResultRenderer {
         subView.setSingleLine(true);
         subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(subView);
-        if (up && plugins != null && plugins.trim().length() > 0) {
-            TextView pluginView = Ui.text(c, "🧩 " + plugins, 11, Ui.TEXT_FAINT);
+        if (up && e.plugins != null && e.plugins.trim().length() > 0) {
+            TextView pluginView = Ui.text(c, "🧩 " + e.plugins, 11, Ui.TEXT_FAINT);
             pluginView.setSingleLine(true);
             pluginView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(pluginView);
@@ -390,16 +430,16 @@ public final class ResultRenderer {
         LinearLayout right = Ui.column(c);
         right.setGravity(Gravity.END);
         if (up) {
-            TextView cnt = Ui.text(c, online + "/" + max, 13, Ui.ACCENT, true);
+            TextView cnt = Ui.text(c, e.playersOnline + "/" + e.playersMax, 13, Ui.ACCENT, true);
             cnt.setGravity(Gravity.END);
             right.addView(cnt);
         }
         SimpleDateFormat fmt = new SimpleDateFormat("HH:mm dd/MM", Locale.getDefault());
-        TextView time = Ui.text(c, fmt.format(new Date(timeMs)), 11, Ui.TEXT_FAINT);
+        TextView time = Ui.text(c, fmt.format(new Date(e.timeMs)), 11, Ui.TEXT_FAINT);
         right.addView(time);
 
         // Chip ghi chú whitelist: chạm để đổi Chưa rõ → CÓ → KHÔNG → Chưa rõ
-        final int[] state = new int[] { Whitelist.normalize(whitelist) };
+        final int[] state = new int[] { Whitelist.normalize(e.whitelist) };
         TextView wlChip = new TextView(c);
         applyWhitelistLabel(c, wlChip, state[0]);
         wlChip.setPadding(Ui.dp(c, 8), Ui.dp(c, 3), Ui.dp(c, 8), Ui.dp(c, 3));
@@ -425,6 +465,14 @@ public final class ResultRenderer {
 
         row.addView(right);
         return row;
+    }
+
+    /** Vẽ nút sao theo trạng thái đã đánh dấu. */
+    private static void applyStarLabel(Context c, TextView btn, boolean starred) {
+        btn.setText(starred ? "⭐" : "☆");
+        btn.setTextColor(starred ? Ui.WARN : Ui.TEXT_FAINT);
+        btn.setBackground(Ui.roundedStroke(starred ? 0x22FFB74D : 0x14FFFFFF,
+                starred ? Ui.WARN : Ui.STROKE, 14, 1, c));
     }
 
     /** Vẽ chip ghi chú whitelist theo trạng thái. */

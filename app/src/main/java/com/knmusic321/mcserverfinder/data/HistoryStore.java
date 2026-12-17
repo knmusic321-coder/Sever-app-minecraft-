@@ -36,6 +36,9 @@ public final class HistoryStore {
         /** Ghi chú whitelist: 1=CÓ, 0=KHÔNG, 2=Chưa rõ (mặc định). Nhận diện từ MOTD khi thêm mới. */
         public int whitelist = Whitelist.UNKNOWN;
 
+        /** Đã được người dùng đánh dấu ⭐ (yêu thích) chưa — chỉ đổi khi người dùng chạm nút sao. */
+        public boolean starred = false;
+
         /** Có người chơi online không (nhóm "Có người chơi"). */
         public boolean hasPlayers() {
             return online && playersOnline > 0;
@@ -69,6 +72,7 @@ public final class HistoryStore {
                 e.timeMs = o.optLong("time", 0L);
                 e.plugins = o.optString("plugins", "");
                 e.whitelist = Whitelist.normalize(o.optInt("wl", Whitelist.UNKNOWN));
+                e.starred = o.optBoolean("star", false);
                 if (e.host.length() > 0) {
                     out.add(e);
                 }
@@ -109,6 +113,7 @@ public final class HistoryStore {
                 if (old.whitelist != Whitelist.UNKNOWN) {
                     e.whitelist = old.whitelist;
                 }
+                e.starred = old.starred;
                 continue;
             }
             if (next.size() < MAX_ENTRIES) {
@@ -158,6 +163,43 @@ public final class HistoryStore {
         } else {
             add(r);
         }
+    }
+
+    /** Đánh dấu ⭐ / bỏ đánh dấu một server trong lịch sử. */
+    public synchronized void setStarred(String host, int port, boolean starred) {
+        List<Entry> entries = list();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            if (e.host.equalsIgnoreCase(host) && e.port == port) {
+                e.starred = starred;
+                save(entries);
+                return;
+            }
+        }
+    }
+
+    /** Server này đã được đánh dấu ⭐ chưa (dùng cho thẻ kết quả). */
+    public synchronized boolean isStarred(String host, int port) {
+        List<Entry> entries = list();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            if (e.host.equalsIgnoreCase(host) && e.port == port) {
+                return e.starred;
+            }
+        }
+        return false;
+    }
+
+    /** Số server đã được đánh dấu ⭐. */
+    public synchronized int countStarred() {
+        int n = 0;
+        List<Entry> entries = list();
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).starred) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** Ghi chú whitelist cho một server đã có trong lịch sử (1=CÓ, 0=KHÔNG, 2=Chưa rõ). */
@@ -214,6 +256,7 @@ public final class HistoryStore {
                     o.put("plugins", e.plugins);
                 }
                 o.put("wl", e.whitelist);
+                o.put("star", e.starred);
                 arr.put(o);
             }
             prefs.edit().putString(KEY, arr.toString()).apply();

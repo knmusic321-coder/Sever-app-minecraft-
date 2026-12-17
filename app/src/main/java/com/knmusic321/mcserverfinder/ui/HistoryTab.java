@@ -33,6 +33,8 @@ public final class HistoryTab {
     private final TextView clearButton;
     private final TextView status;
     private final AtomicBoolean reloading = new AtomicBoolean(false);
+    private boolean showOnlyStarred = false;
+    private TextView starFilterButton;
 
     public HistoryTab(MainActivity activity) {
         this.activity = activity;
@@ -49,7 +51,9 @@ public final class HistoryTab {
         TextView hint = Ui.text(c, "Mọi server dò được tự lưu vào đây, chia 2 nhóm: có người chơi / không có người chơi. "
                 + "Nút Reload cập nhật lại trạng thái từng server (chỉ cập nhật, không xóa).\n"
                 + "Chạm chip 🔒/🔓/❓ bên phải từng dòng để ghi chú whitelist (Chưa rõ → CÓ → KHÔNG); "
-                + "app tự nhận diện từ MOTD khi lưu.",
+                + "app tự nhận diện từ MOTD khi lưu.\n"
+                + "Chạm nút ⭐/☆ bên trái từng dòng để ĐÁNH DẤU server yêu thích — server đã sao được "
+                + "đưa lên đầu nhóm; nút ⭐ Chỉ hiện đã sao để lọc riêng những server đã đánh dấu.",
                 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -91,6 +95,20 @@ public final class HistoryTab {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         clp.leftMargin = Ui.dp(c, 10);
         btnRow.addView(clearButton, clp);
+
+        starFilterButton = Ui.button(c, "☆ Chỉ hiện đã sao", Ui.SURFACE_2, Ui.TEXT_DIM);
+        starFilterButton.setPadding(Ui.dp(c, 12), Ui.dp(c, 9), Ui.dp(c, 12), Ui.dp(c, 9));
+        starFilterButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showOnlyStarred = !showOnlyStarred;
+                applyStarFilterLabel();
+                refresh();
+            }
+        });
+        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp2.leftMargin = Ui.dp(c, 10);
+        btnRow.addView(starFilterButton, slp2);
         root.addView(btnRow);
 
         status = Ui.text(c, "", 12, Ui.INFO);
@@ -113,12 +131,39 @@ public final class HistoryTab {
         return scroll;
     }
 
-    /** Hiển thị lịch sử chia 2 nhóm: 🟢 có người chơi / ⚪ không có người chơi. */
+    private void applyStarFilterLabel() {
+        if (showOnlyStarred) {
+            starFilterButton.setText("⭐ Đang lọc: chỉ đã sao (chạm tắt)");
+            starFilterButton.setBackground(Ui.rounded(Ui.ACCENT, 10, activity));
+            starFilterButton.setTextColor(Ui.TEXT);
+        } else {
+            starFilterButton.setText("☆ Chỉ hiện đã sao");
+            starFilterButton.setBackground(Ui.rounded(Ui.SURFACE_2, 10, activity));
+            starFilterButton.setTextColor(Ui.TEXT_DIM);
+        }
+    }
+
+    /** Hiển thị lịch sử chia 2 nhóm: 🟢 có người chơi / ⚪ không có người chơi (server ⭐ lên đầu). */
     public void refresh() {
         Context c = activity;
         listArea.removeAllViews();
         List<HistoryStore.Entry> entries = activity.getHistory().list();
-        if (entries.isEmpty()) {
+        if (showOnlyStarred) {
+            List<HistoryStore.Entry> starredOnly = new ArrayList<HistoryStore.Entry>();
+            for (int i = 0; i < entries.size(); i++) {
+                if (entries.get(i).starred) {
+                    starredOnly.add(entries.get(i));
+                }
+            }
+            entries = starredOnly;
+            if (entries.isEmpty()) {
+                emptyView.setText("Chưa có server nào được đánh dấu ⭐. Chạm nút ☆ bên trái dòng để đánh dấu.");
+                emptyView.setVisibility(View.VISIBLE);
+                return;
+            }
+            emptyView.setText("Chưa có lịch sử. Hãy kiểm tra một server ở tab đầu tiên.");
+        } else if (entries.isEmpty()) {
+            emptyView.setText("Chưa có lịch sử. Hãy kiểm tra một server ở tab đầu tiên.");
             emptyView.setVisibility(View.VISIBLE);
             return;
         }
@@ -143,6 +188,19 @@ public final class HistoryTab {
         if (items.isEmpty()) {
             return;
         }
+        // Server đã đánh dấu ⭐ đưa lên đầu nhóm
+        List<HistoryStore.Entry> ordered = new ArrayList<HistoryStore.Entry>();
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).starred) {
+                ordered.add(items.get(i));
+            }
+        }
+        for (int i = 0; i < items.size(); i++) {
+            if (!items.get(i).starred) {
+                ordered.add(items.get(i));
+            }
+        }
+        items = ordered;
         TextView header = Ui.text(c, title, 12, color, true);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -151,14 +209,21 @@ public final class HistoryTab {
         listArea.addView(header, hlp);
         for (int i = 0; i < items.size(); i++) {
             final HistoryStore.Entry e = items.get(i);
-            View row = ResultRenderer.renderHistoryRow(c, e.host, e.port, e.motdPlain, e.versionName,
-                    e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins, e.whitelist,
+            View row = ResultRenderer.renderHistoryRow(c, e,
                     new ResultRenderer.WhitelistToggleListener() {
                         public void onWhitelistChanged(String host, int port, int wl) {
                             // Ghi chú whitelist — chỉ cập nhật ghi chú, không xóa/thay đổi mục khác
                             activity.getHistory().setWhitelist(host, port, wl);
                             android.widget.Toast.makeText(activity,
                                     "Đã ghi chú " + host + ":" + port + " — " + Whitelist.label(wl),
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    },
+                    new ResultRenderer.StarToggleListener() {
+                        public void onStarChanged(String host, int port, boolean starred) {
+                            activity.getHistory().setStarred(host, port, starred);
+                            android.widget.Toast.makeText(activity,
+                                    (starred ? "Đã đánh dấu ⭐ " : "Đã bỏ đánh dấu ") + host + ":" + port,
                                     android.widget.Toast.LENGTH_SHORT).show();
                         }
                     },

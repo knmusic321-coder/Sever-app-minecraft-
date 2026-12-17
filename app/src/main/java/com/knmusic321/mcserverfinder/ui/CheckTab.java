@@ -125,19 +125,39 @@ public final class CheckTab {
         hh.bottomMargin = Ui.dp(c, 8);
         HistoryStore store = activity.getHistory();
         java.util.List<HistoryStore.Entry> entries = store.list();
+        // Server đã đánh dấu ⭐ đưa lên đầu danh sách gần đây
+        java.util.List<HistoryStore.Entry> ordered = new java.util.ArrayList<HistoryStore.Entry>();
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).starred) {
+                ordered.add(entries.get(i));
+            }
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            if (!entries.get(i).starred) {
+                ordered.add(entries.get(i));
+            }
+        }
+        entries = ordered;
         if (entries.isEmpty()) {
             root.addView(Ui.text(c, "Chưa có lịch sử. Hãy kiểm tra một server để bắt đầu.", 13, Ui.TEXT_FAINT));
         } else {
             int max = Math.min(8, entries.size());
             for (int i = 0; i < max; i++) {
                 final HistoryStore.Entry e = entries.get(i);
-                View row = ResultRenderer.renderHistoryRow(c, e.host, e.port, e.motdPlain, e.versionName,
-                        e.playersOnline, e.playersMax, e.online, e.timeMs, e.plugins, e.whitelist,
+                View row = ResultRenderer.renderHistoryRow(c, e,
                         new ResultRenderer.WhitelistToggleListener() {
                             public void onWhitelistChanged(String host, int port, int wl) {
                                 activity.getHistory().setWhitelist(host, port, wl);
                                 Toast.makeText(activity,
                                         "Đã ghi chú " + host + ":" + port + " — " + Whitelist.label(wl),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        },
+                        new ResultRenderer.StarToggleListener() {
+                            public void onStarChanged(String host, int port, boolean starred) {
+                                activity.getHistory().setStarred(host, port, starred);
+                                Toast.makeText(activity,
+                                        (starred ? "Đã đánh dấu ⭐ " : "Đã bỏ đánh dấu ") + host + ":" + port,
                                         Toast.LENGTH_SHORT).show();
                             }
                         },
@@ -164,7 +184,8 @@ public final class CheckTab {
             }
         }
 
-        root.addView(Ui.text(c, "Mẹo: chạm giữ vào một mục lịch sử để sao chép địa chỉ.", 11, Ui.TEXT_FAINT));
+        root.addView(Ui.text(c, "Mẹo: chạm ⭐/☆ để đánh dấu yêu thích • chạm chip 🔒/🔓 để ghi chú whitelist • chạm giữ để sao chép địa chỉ.",
+                11, Ui.TEXT_FAINT));
     }
 
     public View getView() {
@@ -254,7 +275,8 @@ public final class CheckTab {
                         button.setAlpha(1f);
                         button.setText("Kiểm tra");
                         resultArea.removeAllViews();
-                        resultArea.addView(ResultRenderer.render(activity, r));
+                        resultArea.addView(ResultRenderer.render(activity, r,
+                                activity.getHistory().isStarred(r.host, r.port)));
                         if (r.online) {
                             status.setText("Kiểm tra hoàn tất — server ONLINE");
                             status.setTextColor(Ui.ONLINE);

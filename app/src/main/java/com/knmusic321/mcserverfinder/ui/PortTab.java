@@ -373,7 +373,7 @@ public final class PortTab {
     }
 
     private View buildCard(final CheckResult r) {
-        View card = ResultRenderer.render(activity, r);
+        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port));
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
