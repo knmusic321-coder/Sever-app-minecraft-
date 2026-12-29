@@ -42,28 +42,35 @@ public final class ResultRenderer {
         void onCopied(String host, int port);
     }
 
+    /** Callback khi người dùng chạm nút 🗑 xóa một server khỏi Lịch sử. */
+    public interface DeleteListener {
+        void onDelete(String host, int port);
+    }
+
     private ResultRenderer() {
     }
 
     /** Dựng thẻ kết quả đầy đủ (không biết ♡/✅️). */
     public static View render(Context c, final CheckResult r) {
-        return render(c, r, false, false, null);
+        return render(c, r, false, false, false, null);
     }
 
     /** Dựng thẻ kết quả đầy đủ. */
     public static View render(Context c, final CheckResult r, boolean scannedBefore, boolean found) {
-        return render(c, r, scannedBefore, found, null);
+        return render(c, r, scannedBefore, found, false, null);
     }
 
     /**
      * Dựng thẻ kết quả đầy đủ.
      *
      * @param scannedBefore cổng này đã từng được quét ở lần trước → tiền tố ♡ MÀU ĐỎ
-     * @param found         server này đã từng được TÌM THẤY ONLINE (xác thực) → tiền tố ✅️ MÀU XANH
-     * @param copyMark      callback khi chạm icon sao chép (đánh dấu "đã sao chép"); có thể null
+     * @param found         server này đã từng được TÌM THẤY ONLINE ở LẦN TRƯỚC (đã có trong bộ nhớ ẩn)
+     *                      → tiền tố ✅️ MÀU XANH (lần đầu tìm thấy KHÔNG đánh dấu)
+     * @param wasCopied     server này đã từng được sao chép → hiện dòng chữ "đay sao chép"
+     * @param copyMark      callback khi chạm icon sao chép (đánh dấu "đay sao chép"); có thể null
      */
     public static View render(Context c, final CheckResult r, boolean scannedBefore, boolean found,
-                              CopyMarkListener copyMark) {
+                              boolean wasCopied, CopyMarkListener copyMark) {
         LinearLayout card = Ui.card(c);
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -113,6 +120,16 @@ public final class ResultRenderer {
                         copyMark.onCopied(r.host, r.port);
                     }
                 } : null);
+
+        // Dòng chữ "đay sao chép" — hiện nếu server này đã từng được sao chép (lưu ẩn vĩnh viễn)
+        if (wasCopied) {
+            TextView copiedMark = Ui.text(c, "đay sao chép", 11, Ui.ONLINE, true);
+            copiedMark.setPadding(Ui.dp(c, 2), Ui.dp(c, 5), Ui.dp(c, 2), Ui.dp(c, 5));
+            LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cmlp.leftMargin = Ui.dp(c, 6);
+            head.addView(copiedMark, cmlp);
+        }
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         copyLp.leftMargin = Ui.dp(c, 8);
@@ -365,9 +382,17 @@ public final class ResultRenderer {
         return sb;
     }
 
-    /** Dựng hàng rút gọn cho lịch sử. */
+    /**
+     * Dựng hàng rút gọn cho lịch sử.
+     *
+     * @param scannedBefore cổng này đã từng được quét ở lần trước → tiền tố ♡ MÀU ĐỎ
+     * @param found         server này đã từng được TÌM THẤY ONLINE ở LẦN TRƯỚC → tiền tố ✅️ MÀU XANH
+     * @param wasCopied     server này đã từng được sao chép (lưu ẩn vĩnh viễn, kể cả khi đã xóa rồi
+     *                      được thêm lại) → hiện dòng chữ "đay sao chép"
+     */
     public static View renderHistoryRow(Context c, HistoryStore.Entry e, boolean scannedBefore,
-                                       boolean found, CopyMarkListener copyMark,
+                                       boolean found, boolean wasCopied, CopyMarkListener copyMark,
+                                       DeleteListener deleteListener,
                                        WhitelistToggleListener whitelistListener,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
         final String host = e.host;
@@ -427,13 +452,36 @@ public final class ResultRenderer {
         copyLp.rightMargin = Ui.dp(c, 8);
         row.addView(copyBtn, copyLp);
 
-        // Dòng chữ "đay sao chép" — hiện sau khi người dùng chạm icon sao chép
-        if (e.copied) {
+        // Dòng chữ "đay sao chép" — hiện nếu đã sao chép (dòng này hoặc lưu ẩn vĩnh viễn,
+        // kể cả khi mục đã bị xóa rồi được thêm lại)
+        if (e.copied || wasCopied) {
             TextView copiedMark = Ui.text(c, "đã sao chép", 11, Ui.ONLINE, true);
             LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cmlp.rightMargin = Ui.dp(c, 8);
             row.addView(copiedMark, cmlp);
+        }
+
+        // Nút XÓA từng server (🗑) — xóa riêng mục này khỏi Lịch sử
+        if (deleteListener != null) {
+            TextView delBtn = new TextView(c);
+            delBtn.setText("🗑");
+            delBtn.setTextSize(14);
+            delBtn.setGravity(Gravity.CENTER);
+            delBtn.setPadding(Ui.dp(c, 6), Ui.dp(c, 5), Ui.dp(c, 6), Ui.dp(c, 5));
+            delBtn.setBackground(Ui.roundedStroke(0x22E57373, 0x44E57373, 18, 1, c));
+            delBtn.setClickable(true);
+            delBtn.setFocusable(true);
+            delBtn.setContentDescription("Xóa server " + Ui.addressOf(host, port));
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    deleteListener.onDelete(host, port);
+                }
+            });
+            LinearLayout.LayoutParams dlmp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dlmp.rightMargin = Ui.dp(c, 8);
+            row.addView(delBtn, dlmp);
         }
 
         LinearLayout right = Ui.column(c);

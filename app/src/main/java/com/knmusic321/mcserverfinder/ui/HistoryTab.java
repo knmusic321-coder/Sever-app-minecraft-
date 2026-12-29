@@ -51,8 +51,9 @@ public final class HistoryTab {
                 + "Chạm chip 🔒/🔓/❓ bên phải từng dòng để ghi chú whitelist (Chưa rõ → CÓ → KHÔNG); "
                 + "app tự nhận diện từ MOTD khi lưu.\n"
                 + "Chạm icon 📋 bên phải từng dòng để sao chép IP — app tự đánh dấu dòng chữ \"đay sao chép\" "
-                + "trên dòng đó. Server đã từng TÌM THẤY ONLINE (xác thực) có icon ✅️ xanh trước tên; "
-                + "cổng đã từng quét có icon ♡ đỏ.",
+                + "trên dòng đó (lưu ẨN vĩnh viễn, kể cả khi đã xóa). Chạm 🗑 để XÓA từng server khỏi Lịch sử.\n"
+                + "Icon ✅️ xanh trước tên = server ĐÃ TỪNG tìm thấy ONLINE ở lần trước (lần đầu tìm thấy KHÔNG đánh dấu); "
+                + "icon ♡ đỏ = cổng đã từng quét. Cả hai đều lưu ẨN vĩnh viễn — không bị xóa khi xóa lịch sử.",
                 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -79,7 +80,8 @@ public final class HistoryTab {
             public void onClick(View v) {
                 new android.app.AlertDialog.Builder(activity)
                         .setTitle("Xóa lịch sử?")
-                        .setMessage("Toàn bộ lịch sử kiểm tra server sẽ bị xóa. Bạn chắc chứ?")
+                        .setMessage("Toàn bộ lịch sử kiểm tra server sẽ bị xóa. Các bản ghi ẨN (✅️ đã xác thực, \"đay sao chép\") "
+                                + "sẽ KHÔNG bị xóa. Bạn chắc chứ?")
                         .setPositiveButton("Xóa", new android.content.DialogInterface.OnClickListener() {
                             public void onClick(android.content.DialogInterface dialog, int which) {
                                 activity.getHistory().clear();
@@ -159,14 +161,35 @@ public final class HistoryTab {
             View row = ResultRenderer.renderHistoryRow(c, e,
                     activity.getScannedStore().wasScanned(e.host, e.port),
                     activity.getFoundStore().isFound(e.host, e.port),
+                    activity.getCopiedStore().wasCopied(e.host, e.port),
                     new ResultRenderer.CopyMarkListener() {
                         public void onCopied(String host, int port) {
-                            // Sao chép xong → tự đánh dấu "đay sao chép" (chỉ cập nhật, không xóa)
+                            // Sao chép xong → tự đánh dấu "đay sao chép": vừa trên dòng, vừa LƯU ẨN VINH VIỄN
                             activity.getHistory().markCopied(host, port);
+                            activity.getCopiedStore().markCopied(host, port);
                             android.widget.Toast.makeText(activity,
                                     "Đã đánh dấu: đã sao chép " + Ui.addressOf(host, port),
                                     android.widget.Toast.LENGTH_SHORT).show();
                             refresh();
+                        }
+                    },
+                    new ResultRenderer.DeleteListener() {
+                        public void onDelete(String host, int port) {
+                            new android.app.AlertDialog.Builder(activity)
+                                    .setTitle("Xóa server này?")
+                                    .setMessage("Xóa " + Ui.addressOf(host, port) + " khỏi Lịch sử. "
+                                            + "Bản ghi ẨN (✅️/\"đay sao chép\") sẽ được giữ lại.")
+                                    .setPositiveButton("Xóa", new android.content.DialogInterface.OnClickListener() {
+                                        public void onClick(android.content.DialogInterface dialog, int which) {
+                                            activity.getHistory().remove(host, port);
+                                            android.widget.Toast.makeText(activity,
+                                                    "Đã xóa " + Ui.addressOf(host, port) + " khỏi Lịch sử",
+                                                    android.widget.Toast.LENGTH_SHORT).show();
+                                            refresh();
+                                        }
+                                    })
+                                    .setNegativeButton("Hủy", null)
+                                    .show();
                         }
                     },
                     new ResultRenderer.WhitelistToggleListener() {

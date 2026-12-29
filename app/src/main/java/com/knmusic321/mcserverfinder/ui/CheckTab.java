@@ -134,7 +134,9 @@ public final class CheckTab {
                 View row = ResultRenderer.renderHistoryRow(c, e,
                         activity.getScannedStore().wasScanned(e.host, e.port),
                         activity.getFoundStore().isFound(e.host, e.port),
+                        activity.getCopiedStore().wasCopied(e.host, e.port),
                         activity.copyMarkListener(),
+                        null,
                         new ResultRenderer.WhitelistToggleListener() {
                             public void onWhitelistChanged(String host, int port, int wl) {
                                 activity.getHistory().setWhitelist(host, port, wl);
@@ -256,20 +258,23 @@ public final class CheckTab {
                         button.setEnabled(true);
                         button.setAlpha(1f);
                         button.setText("Kiểm tra");
-                        // Nếu tìm thấy ONLINE → LƯU RIÊNG vào bộ nhớ đệm (lần sau quét trúng đánh dấu ✅️)
+                        // ✅️ CHỈ đánh dấu nếu server ĐÃ TỪNG tìm thấy ở lần trước —
+                        // xem bộ nhớ ẩn có trùng không; lần đầu tìm thấy KHÔNG đánh dấu.
+                        final boolean found = r.online && activity.getFoundStore().isFound(r.host, r.port);
+                        // Vẫn lưu vào bộ nhớ ẩn để lần sau quét trúng đánh dấu ✅️
                         try {
                             if (r.online) {
                                 activity.getFoundStore().markFound(r.host, r.port);
                             }
                         } catch (Throwable ignored) {
                         }
-                        final boolean found = r.online && activity.getFoundStore().isFound(r.host, r.port);
                         // Lưu vào Lịch sử trước khi vẽ thẻ — icon sao chép trên thẻ có thể đánh dấu ngay
                         activity.getHistory().add(r);
                         resultArea.removeAllViews();
                         resultArea.addView(ResultRenderer.render(activity, r,
                                 activity.getScannedStore().wasScanned(r.host, r.port),
-                                found, activity.copyMarkListener()));
+                                found, activity.getCopiedStore().wasCopied(r.host, r.port),
+                                activity.copyMarkListener()));
                         if (r.online) {
                             status.setText("Kiểm tra hoàn tất — server ONLINE" + (found ? " ✅️ đã xác thực" : ""));
                             status.setTextColor(Ui.ONLINE);

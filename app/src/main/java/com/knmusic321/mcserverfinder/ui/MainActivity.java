@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.knmusic321.mcserverfinder.data.CopiedStore;
 import com.knmusic321.mcserverfinder.data.FoundStore;
 import com.knmusic321.mcserverfinder.data.HistoryStore;
 import com.knmusic321.mcserverfinder.data.ScannedStore;
@@ -29,6 +30,7 @@ public final class MainActivity extends Activity {
     private HistoryStore history;
     private ScannedStore scannedStore;
     private FoundStore foundStore;
+    private CopiedStore copiedStore;
     private DiscoverTab discoverTab;
     private ScanTab scanTab;
     private PortTab portTab;
@@ -53,6 +55,7 @@ public final class MainActivity extends Activity {
         history = new HistoryStore(this);
         scannedStore = new ScannedStore(this);
         foundStore = new FoundStore(this);
+        copiedStore = new CopiedStore(this);
         discoverTab = new DiscoverTab(this);
         scanTab = new ScanTab(this);
         portTab = new PortTab(this);
@@ -142,6 +145,14 @@ public final class MainActivity extends Activity {
         return foundStore;
     }
 
+    /**
+     * Các server ĐÃ TỪNG SAO CHÉP — lưu ẨN VINH VIỄN, tách khỏi Lịch sử:
+     * không bị xóa khi xóa lịch sử/từng mục, để lần sau gặp lại vẫn biết đã sao chép chưa.
+     */
+    public CopiedStore getCopiedStore() {
+        return copiedStore;
+    }
+
     public HistoryStore getHistory() {
         return history;
     }
@@ -154,7 +165,9 @@ public final class MainActivity extends Activity {
         return new ResultRenderer.CopyMarkListener() {
             public void onCopied(String host, int port) {
                 try {
+                    // Ghi nhớ vào Lịch sử (hiển thị trên dòng) + LƯU ẨN VINH VIỄN (tách khỏi lịch sử)
                     history.markCopied(host, port);
+                    copiedStore.markCopied(host, port);
                     android.widget.Toast.makeText(MainActivity.this,
                             "Đã đánh dấu: đã sao chép " + Ui.addressOf(host, port),
                             android.widget.Toast.LENGTH_SHORT).show();

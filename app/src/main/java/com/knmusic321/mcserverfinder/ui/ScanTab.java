@@ -280,12 +280,14 @@ public final class ScanTab {
                             activity.getHistory().add(r);
                         } catch (Throwable ignored) {
                         }
-                        // LƯU RIÊNG vào bộ nhớ đệm: server đã TÌM THẤY ONLINE → lần sau quét trúng đánh dấu ✅️
+                        // ✅️ CHỈ đánh dấu nếu server ĐÃ TỪNG tìm thấy ở lần trước —
+                        // xem bộ nhớ ẩn có trùng không; lần đầu tìm thấy KHÔNG đánh dấu.
+                        final boolean found = activity.getFoundStore().isFound(r.host, r.port);
+                        // Vẫn lưu vào bộ nhớ ẩn để lần sau quét trúng đánh dấu ✅️
                         try {
                             activity.getFoundStore().markFound(r.host, r.port);
                         } catch (Throwable ignored) {
                         }
-                        final boolean found = activity.getFoundStore().isFound(r.host, r.port);
                         Async.main(new Runnable() {
                             public void run() {
                                 resultArea.addView(buildFoundCard(r, prev, found));
@@ -344,7 +346,8 @@ public final class ScanTab {
     }
 
     private View buildFoundCard(final CheckResult r, boolean scannedBefore, boolean found) {
-        View card = ResultRenderer.render(activity, r, scannedBefore, found, activity.copyMarkListener());
+        View card = ResultRenderer.render(activity, r, scannedBefore, found,
+                activity.getCopiedStore().wasCopied(r.host, r.port), activity.copyMarkListener());
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
