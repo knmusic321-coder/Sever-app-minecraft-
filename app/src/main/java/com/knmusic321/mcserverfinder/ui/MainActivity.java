@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.knmusic321.mcserverfinder.data.FoundStore;
 import com.knmusic321.mcserverfinder.data.HistoryStore;
 import com.knmusic321.mcserverfinder.data.ScannedStore;
 
@@ -27,6 +28,7 @@ public final class MainActivity extends Activity {
 
     private HistoryStore history;
     private ScannedStore scannedStore;
+    private FoundStore foundStore;
     private DiscoverTab discoverTab;
     private ScanTab scanTab;
     private PortTab portTab;
@@ -50,6 +52,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         history = new HistoryStore(this);
         scannedStore = new ScannedStore(this);
+        foundStore = new FoundStore(this);
         discoverTab = new DiscoverTab(this);
         scanTab = new ScanTab(this);
         portTab = new PortTab(this);
@@ -131,8 +134,34 @@ public final class MainActivity extends Activity {
         return scannedStore;
     }
 
+    /**
+     * Các server ĐÃ TÌM THẤY ONLINE (xác thực) — lưu riêng trong bộ nhớ đệm.
+     * Lần sau quét trúng sẽ tự động đánh dấu ✅️ trên kết quả và Lịch sử.
+     */
+    public FoundStore getFoundStore() {
+        return foundStore;
+    }
+
     public HistoryStore getHistory() {
         return history;
+    }
+
+    /**
+     * Callback đánh dấu "đay sao chép": dùng cho icon sao chép trên thẻ kết quả —
+     * sao chép xong tự ghi nhớ vào lịch sử (RELOAD không đụng).
+     */
+    public ResultRenderer.CopyMarkListener copyMarkListener() {
+        return new ResultRenderer.CopyMarkListener() {
+            public void onCopied(String host, int port) {
+                try {
+                    history.markCopied(host, port);
+                    android.widget.Toast.makeText(MainActivity.this,
+                            "Đã đánh dấu: đã sao chép " + Ui.addressOf(host, port),
+                            android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+            }
+        };
     }
 
     private View viewFor(int index) {

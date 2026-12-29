@@ -280,9 +280,15 @@ public final class ScanTab {
                             activity.getHistory().add(r);
                         } catch (Throwable ignored) {
                         }
+                        // LƯU RIÊNG vào bộ nhớ đệm: server đã TÌM THẤY ONLINE → lần sau quét trúng đánh dấu ✅️
+                        try {
+                            activity.getFoundStore().markFound(r.host, r.port);
+                        } catch (Throwable ignored) {
+                        }
+                        final boolean found = activity.getFoundStore().isFound(r.host, r.port);
                         Async.main(new Runnable() {
                             public void run() {
-                                resultArea.addView(buildFoundCard(r, prev));
+                                resultArea.addView(buildFoundCard(r, prev, found));
                                 resultTitle.setText("KẾT QUẢ (" + resultArea.getChildCount() + ")");
                             }
                         });
@@ -337,9 +343,8 @@ public final class ScanTab {
         progressFill.setLayoutParams(lp);
     }
 
-    private View buildFoundCard(final CheckResult r, boolean scannedBefore) {
-        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port),
-                scannedBefore);
+    private View buildFoundCard(final CheckResult r, boolean scannedBefore, boolean found) {
+        View card = ResultRenderer.render(activity, r, scannedBefore, found, activity.copyMarkListener());
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

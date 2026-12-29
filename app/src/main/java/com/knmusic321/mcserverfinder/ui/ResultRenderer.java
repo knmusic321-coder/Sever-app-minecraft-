@@ -37,31 +37,33 @@ public final class ResultRenderer {
         void onWhitelistChanged(String host, int port, int newWhitelist);
     }
 
-    /** Callback khi người dùng chạm nút ⭐ để đánh dấu / bỏ đánh dấu server. */
-    public interface StarToggleListener {
-        void onStarChanged(String host, int port, boolean starred);
+    /** Callback khi người dùng chạm icon sao chép — dùng để tự động đánh dấu "đay sao chép". */
+    public interface CopyMarkListener {
+        void onCopied(String host, int port);
     }
 
     private ResultRenderer() {
     }
 
-    /** Dựng thẻ kết quả đầy đủ (không biết ⭐/♡). */
+    /** Dựng thẻ kết quả đầy đủ (không biết ♡/✅️). */
     public static View render(Context c, final CheckResult r) {
-        return render(c, r, false, false);
+        return render(c, r, false, false, null);
     }
 
-    /** Dựng thẻ kết quả đầy đủ; {@code starred} = đã đánh dấu ⭐. */
-    public static View render(Context c, final CheckResult r, boolean starred) {
-        return render(c, r, starred, false);
+    /** Dựng thẻ kết quả đầy đủ. */
+    public static View render(Context c, final CheckResult r, boolean scannedBefore, boolean found) {
+        return render(c, r, scannedBefore, found, null);
     }
 
     /**
      * Dựng thẻ kết quả đầy đủ.
      *
-     * @param starred       server đã được đánh dấu ⭐ yêu thích
      * @param scannedBefore cổng này đã từng được quét ở lần trước → tiền tố ♡ MÀU ĐỎ
+     * @param found         server này đã từng được TÌM THẤY ONLINE (xác thực) → tiền tố ✅️ MÀU XANH
+     * @param copyMark      callback khi chạm icon sao chép (đánh dấu "đã sao chép"); có thể null
      */
-    public static View render(Context c, final CheckResult r, boolean starred, boolean scannedBefore) {
+    public static View render(Context c, final CheckResult r, boolean scannedBefore, boolean found,
+                              CopyMarkListener copyMark) {
         LinearLayout card = Ui.card(c);
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -76,8 +78,8 @@ public final class ResultRenderer {
         head.addView(dot, dotLp);
 
         TextView hostView = Ui.text(c,
-                (scannedBefore ? "♡ " : "") + (starred ? "⭐ " : "") + r.host + ":" + r.port, 16,
-                scannedBefore ? Ui.OFFLINE : (starred ? Ui.WARN : Ui.TEXT), true);
+                (scannedBefore ? "♡ " : "") + (found ? "✅️ " : "") + r.host + ":" + r.port, 16,
+                found ? Ui.ONLINE : (scannedBefore ? Ui.OFFLINE : Ui.TEXT), true);
         hostView.setSingleLine(true);
         hostView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -104,8 +106,13 @@ public final class ResultRenderer {
         badge.setBackground(Ui.roundedStroke(badgeBg, badgeColor, 20, 1, c));
         head.addView(badge);
 
-        // Icon sao chép nhanh địa chỉ IP server
-        TextView copyBtn = Ui.copyIconButton(c, r.host, r.port);
+        // Icon sao chép nhanh địa chỉ IP server (chạm tự đánh dấu "đay sao chép")
+        TextView copyBtn = Ui.copyIconButton(c, r.host, r.port,
+                copyMark != null ? new Runnable() {
+                    public void run() {
+                        copyMark.onCopied(r.host, r.port);
+                    }
+                } : null);
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         copyLp.leftMargin = Ui.dp(c, 8);
@@ -360,8 +367,8 @@ public final class ResultRenderer {
 
     /** Dựng hàng rút gọn cho lịch sử. */
     public static View renderHistoryRow(Context c, HistoryStore.Entry e, boolean scannedBefore,
+                                       boolean found, CopyMarkListener copyMark,
                                        WhitelistToggleListener whitelistListener,
-                                       StarToggleListener starListener,
                                        View.OnClickListener onClick, View.OnLongClickListener onLongClick) {
         final String host = e.host;
         final int port = e.port;
@@ -375,30 +382,6 @@ public final class ResultRenderer {
             row.setOnLongClickListener(onLongClick);
         }
 
-        // Nút ĐÁNH DẤU ⭐ / ☆ (chạm để bật/tắt yêu thích)
-        final boolean[] starred = new boolean[] { e.starred };
-        TextView starBtn = new TextView(c);
-        applyStarLabel(c, starBtn, starred[0]);
-        starBtn.setPadding(Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
-        starBtn.setTextSize(16);
-        starBtn.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams starLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        starLp.rightMargin = Ui.dp(c, 6);
-        row.addView(starBtn, starLp);
-        if (starListener != null) {
-            starBtn.setClickable(true);
-            starBtn.setFocusable(true);
-            starBtn.setContentDescription("Đánh dấu ⭐ yêu thích — chạm để bật/tắt");
-            starBtn.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    starred[0] = !starred[0];
-                    applyStarLabel(c, starBtn, starred[0]);
-                    starListener.onStarChanged(host, port, starred[0]);
-                }
-            });
-        }
-
         View dot = new View(c);
         dot.setBackground(Ui.circle(up ? Ui.ONLINE : Ui.OFFLINE));
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Ui.dp(c, 10), Ui.dp(c, 10));
@@ -408,8 +391,8 @@ public final class ResultRenderer {
         LinearLayout col = Ui.column(c);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView title = Ui.text(c,
-                (scannedBefore ? "♡ " : "") + (starred[0] ? "⭐ " : "") + host + ":" + port, 14,
-                scannedBefore ? Ui.OFFLINE : (starred[0] ? Ui.WARN : Ui.TEXT), true);
+                (scannedBefore ? "♡ " : "") + (found ? "✅️ " : "") + host + ":" + port, 14,
+                found ? Ui.ONLINE : (scannedBefore ? Ui.OFFLINE : Ui.TEXT), true);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         col.addView(title);
@@ -432,12 +415,26 @@ public final class ResultRenderer {
         }
         row.addView(col);
 
-        // Icon sao chép nhanh IP
-        TextView copyBtn = Ui.copyIconButton(c, host, port);
+        // Icon sao chép nhanh IP — chạm tự đánh dấu "đay sao chép"
+        TextView copyBtn = Ui.copyIconButton(c, host, port,
+                copyMark != null ? new Runnable() {
+                    public void run() {
+                        copyMark.onCopied(host, port);
+                    }
+                } : null);
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         copyLp.rightMargin = Ui.dp(c, 8);
         row.addView(copyBtn, copyLp);
+
+        // Dòng chữ "đay sao chép" — hiện sau khi người dùng chạm icon sao chép
+        if (e.copied) {
+            TextView copiedMark = Ui.text(c, "đã sao chép", 11, Ui.ONLINE, true);
+            LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cmlp.rightMargin = Ui.dp(c, 8);
+            row.addView(copiedMark, cmlp);
+        }
 
         LinearLayout right = Ui.column(c);
         right.setGravity(Gravity.END);
@@ -477,14 +474,6 @@ public final class ResultRenderer {
 
         row.addView(right);
         return row;
-    }
-
-    /** Vẽ nút sao theo trạng thái đã đánh dấu. */
-    private static void applyStarLabel(Context c, TextView btn, boolean starred) {
-        btn.setText(starred ? "⭐" : "☆");
-        btn.setTextColor(starred ? Ui.WARN : Ui.TEXT_FAINT);
-        btn.setBackground(Ui.roundedStroke(starred ? 0x22FFB74D : 0x14FFFFFF,
-                starred ? Ui.WARN : Ui.STROKE, 14, 1, c));
     }
 
     /** Vẽ chip ghi chú whitelist theo trạng thái. */

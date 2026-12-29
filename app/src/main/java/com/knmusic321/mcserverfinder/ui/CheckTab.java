@@ -125,19 +125,6 @@ public final class CheckTab {
         hh.bottomMargin = Ui.dp(c, 8);
         HistoryStore store = activity.getHistory();
         java.util.List<HistoryStore.Entry> entries = store.list();
-        // Server đã đánh dấu ⭐ đưa lên đầu danh sách gần đây
-        java.util.List<HistoryStore.Entry> ordered = new java.util.ArrayList<HistoryStore.Entry>();
-        for (int i = 0; i < entries.size(); i++) {
-            if (entries.get(i).starred) {
-                ordered.add(entries.get(i));
-            }
-        }
-        for (int i = 0; i < entries.size(); i++) {
-            if (!entries.get(i).starred) {
-                ordered.add(entries.get(i));
-            }
-        }
-        entries = ordered;
         if (entries.isEmpty()) {
             root.addView(Ui.text(c, "Chưa có lịch sử. Hãy kiểm tra một server để bắt đầu.", 13, Ui.TEXT_FAINT));
         } else {
@@ -146,19 +133,13 @@ public final class CheckTab {
                 final HistoryStore.Entry e = entries.get(i);
                 View row = ResultRenderer.renderHistoryRow(c, e,
                         activity.getScannedStore().wasScanned(e.host, e.port),
+                        activity.getFoundStore().isFound(e.host, e.port),
+                        activity.copyMarkListener(),
                         new ResultRenderer.WhitelistToggleListener() {
                             public void onWhitelistChanged(String host, int port, int wl) {
                                 activity.getHistory().setWhitelist(host, port, wl);
                                 Toast.makeText(activity,
                                         "Đã ghi chú " + host + ":" + port + " — " + Whitelist.label(wl),
-                                        Toast.LENGTH_SHORT).show();
-                            }
-                        },
-                        new ResultRenderer.StarToggleListener() {
-                            public void onStarChanged(String host, int port, boolean starred) {
-                                activity.getHistory().setStarred(host, port, starred);
-                                Toast.makeText(activity,
-                                        (starred ? "Đã đánh dấu ⭐ " : "Đã bỏ đánh dấu ") + host + ":" + port,
                                         Toast.LENGTH_SHORT).show();
                             }
                         },
@@ -185,7 +166,7 @@ public final class CheckTab {
             }
         }
 
-        root.addView(Ui.text(c, "Mẹo: chạm ⭐/☆ để đánh dấu yêu thích • chạm chip 🔒/🔓 để ghi chú whitelist • chạm giữ để sao chép địa chỉ.",
+        root.addView(Ui.text(c, "Mẹo: chạm 📋 để sao chép địa chỉ (tự đánh dấu \"đay sao chép\") • chạm chip 🔒/🔓 để ghi chú whitelist • chạm giữ để sao chép địa chỉ.",
                 11, Ui.TEXT_FAINT));
     }
 
@@ -275,18 +256,27 @@ public final class CheckTab {
                         button.setEnabled(true);
                         button.setAlpha(1f);
                         button.setText("Kiểm tra");
+                        // Nếu tìm thấy ONLINE → LƯU RIÊNG vào bộ nhớ đệm (lần sau quét trúng đánh dấu ✅️)
+                        try {
+                            if (r.online) {
+                                activity.getFoundStore().markFound(r.host, r.port);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        final boolean found = r.online && activity.getFoundStore().isFound(r.host, r.port);
+                        // Lưu vào Lịch sử trước khi vẽ thẻ — icon sao chép trên thẻ có thể đánh dấu ngay
+                        activity.getHistory().add(r);
                         resultArea.removeAllViews();
                         resultArea.addView(ResultRenderer.render(activity, r,
-                                activity.getHistory().isStarred(r.host, r.port),
-                                activity.getScannedStore().wasScanned(r.host, r.port)));
+                                activity.getScannedStore().wasScanned(r.host, r.port),
+                                found, activity.copyMarkListener()));
                         if (r.online) {
-                            status.setText("Kiểm tra hoàn tất — server ONLINE");
+                            status.setText("Kiểm tra hoàn tất — server ONLINE" + (found ? " ✅️ đã xác thực" : ""));
                             status.setTextColor(Ui.ONLINE);
                         } else {
                             status.setText("Kiểm tra hoàn tất — không kết nối được");
                             status.setTextColor(Ui.OFFLINE);
                         }
-                        activity.getHistory().add(r);
                     }
                 });
             }

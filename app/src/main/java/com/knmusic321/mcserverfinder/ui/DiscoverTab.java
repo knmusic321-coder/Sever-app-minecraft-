@@ -331,10 +331,16 @@ public final class DiscoverTab {
                                 activity.getHistory().add(r);
                             } catch (Throwable ignored) {
                             }
+                            // LƯU RIÊNG vào bộ nhớ đệm: server đã TÌM THẤY ONLINE → lần sau quét trúng đánh dấu ✅️
+                            try {
+                                activity.getFoundStore().markFound(r.host, r.port);
+                            } catch (Throwable ignored) {
+                            }
+                            final boolean found = activity.getFoundStore().isFound(r.host, r.port);
                             Async.main(new Runnable() {
                                 public void run() {
                                     liveFound.add(r);
-                                    resultArea.addView(buildCard(r));
+                                    resultArea.addView(buildCard(r, found));
                                 }
                             });
                         }
@@ -431,7 +437,8 @@ public final class DiscoverTab {
 
         final int limit = collapsed ? Math.min(items.size(), 15) : items.size();
         for (int i = 0; i < limit; i++) {
-            View card = buildCard(items.get(i));
+            View card = buildCard(items.get(i),
+                    activity.getFoundStore().isFound(items.get(i).host, items.get(i).port));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = Ui.dp(c, 10);
@@ -444,9 +451,9 @@ public final class DiscoverTab {
         }
     }
 
-    private View buildCard(final CheckResult r) {
-        View card = ResultRenderer.render(activity, r, activity.getHistory().isStarred(r.host, r.port),
-                activity.getScannedStore().wasScanned(r.host, r.port));
+    private View buildCard(final CheckResult r, boolean found) {
+        View card = ResultRenderer.render(activity, r,
+                activity.getScannedStore().wasScanned(r.host, r.port), found, activity.copyMarkListener());
         card.setClickable(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {

@@ -148,9 +148,11 @@ public final class Ui {
 
     /**
      * Nút ICON sao chép nhanh địa chỉ IP server (dùng trong thẻ kết quả, hàng lịch sử…).
-     * Chạm là sao chép ngay, không cần giữ lâu.
+     * Chạm là sao chép ngay, không cần giữ lâu. Nếu có {@code afterCopy} thì chạy thêm
+     * sau khi sao chép xong (dùng để tự động đánh dấu "đã sao chép").
      */
-    public static TextView copyIconButton(final Context c, final String host, final int port) {
+    public static TextView copyIconButton(final Context c, final String host, final int port,
+                                         final Runnable afterCopy) {
         final String addr = addressOf(host, port);
         TextView b = new TextView(c);
         b.setText("📋");
@@ -164,6 +166,9 @@ public final class Ui {
         b.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 copyToClipboard(c, "server", addr);
+                if (afterCopy != null) {
+                    afterCopy.run();
+                }
             }
         });
         return b;
