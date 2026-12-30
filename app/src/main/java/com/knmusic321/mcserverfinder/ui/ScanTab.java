@@ -275,14 +275,14 @@ public final class ScanTab {
                         // ♡ đỏ nếu đích này đã từng quét ở lần trước (nhưng lần này VẪN quét lại)
                         final boolean prev = activity.getScannedStore().wasScanned(r.host, r.port);
                         r.source = "Quét mạng";
-                        // Lưu NGAY vào Lịch sử mọi server tìm được
-                        try {
-                            activity.getHistory().add(r);
-                        } catch (Throwable ignored) {
-                        }
                         // ✅️ CHỈ đánh dấu nếu server ĐÃ TỪNG tìm thấy ở lần trước —
                         // xem bộ nhớ ẩn có trùng không; lần đầu tìm thấy KHÔNG đánh dấu.
                         final boolean found = activity.getFoundStore().isFound(r.host, r.port);
+                        // Lưu NGAY vào Lịch sử — ghi nhận "đã xác thực từ lần trước" (verified)
+                        try {
+                            activity.getHistory().add(r, found);
+                        } catch (Throwable ignored) {
+                        }
                         // Vẫn lưu vào bộ nhớ ẩn để lần sau quét trúng đánh dấu ✅️
                         try {
                             activity.getFoundStore().markFound(r.host, r.port);

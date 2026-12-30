@@ -44,6 +44,7 @@ public final class DiscoverTab {
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final List<CheckResult> liveFound = new ArrayList<CheckResult>();
+    private final java.util.HashMap<String, Boolean> verifiedMap = new java.util.HashMap<String, Boolean>();
     private boolean busy = false;
     private boolean logVisible = true;
 
@@ -231,6 +232,7 @@ public final class DiscoverTab {
         totalChecked = 0;
         totalFound = 0;
         liveFound.clear();
+        verifiedMap.clear();
         synchronized (logBuffer) {
             logBuffer.setLength(0);
         }
@@ -326,17 +328,22 @@ public final class DiscoverTab {
                         }
 
                         public void onFound(final CheckResult r) {
-                            // Lưu NGAY vào Lịch sử mọi server dò được (đúng yêu cầu)
-                            try {
-                                activity.getHistory().add(r);
-                            } catch (Throwable ignored) {
-                            }
                             // ✅️ CHỈ đánh dấu nếu server ĐÃ TỪNG tìm thấy ở lần trước —
                             // xem bộ nhớ ẩn có trùng không; lần đầu tìm thấy KHÔNG đánh dấu.
                             final boolean found = activity.getFoundStore().isFound(r.host, r.port);
+                            // Lưu NGAY vào Lịch sử — ghi nhận "đã xác thực từ lần trước" (verified)
+                            try {
+                                activity.getHistory().add(r, found);
+                            } catch (Throwable ignored) {
+                            }
                             // Vẫn lưu vào bộ nhớ ẩn để lần sau quét trúng đánh dấu ✅️
                             try {
                                 activity.getFoundStore().markFound(r.host, r.port);
+                            } catch (Throwable ignored) {
+                            }
+                            // Ghi nhớ giá trị đã chụp (cho thẻ tổng kết ở cuối)
+                            try {
+                                verifiedMap.put(r.host + ":" + r.port, Boolean.valueOf(found));
                             } catch (Throwable ignored) {
                             }
                             Async.main(new Runnable() {
@@ -439,8 +446,9 @@ public final class DiscoverTab {
 
         final int limit = collapsed ? Math.min(items.size(), 15) : items.size();
         for (int i = 0; i < limit; i++) {
-            View card = buildCard(items.get(i),
-                    activity.getFoundStore().isFound(items.get(i).host, items.get(i).port));
+            // ✅️ dùng giá trị đã chụp ở lần tìm thấy (không hỏi lại bộ nhớ ẩn — tránh đánh dấu lần đầu)
+            Boolean v = verifiedMap.get(items.get(i).host + ":" + items.get(i).port);
+            View card = buildCard(items.get(i), v != null && v.booleanValue());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = Ui.dp(c, 10);

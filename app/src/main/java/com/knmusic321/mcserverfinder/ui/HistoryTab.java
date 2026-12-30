@@ -160,7 +160,7 @@ public final class HistoryTab {
             final HistoryStore.Entry e = items.get(i);
             View row = ResultRenderer.renderHistoryRow(c, e,
                     activity.getScannedStore().wasScanned(e.host, e.port),
-                    activity.getFoundStore().isFound(e.host, e.port),
+                    e.verified,
                     activity.getCopiedStore().wasCopied(e.host, e.port),
                     new ResultRenderer.CopyMarkListener() {
                         public void onCopied(String host, int port) {

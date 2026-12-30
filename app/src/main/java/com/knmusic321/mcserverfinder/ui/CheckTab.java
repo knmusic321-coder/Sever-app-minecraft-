@@ -133,7 +133,7 @@ public final class CheckTab {
                 final HistoryStore.Entry e = entries.get(i);
                 View row = ResultRenderer.renderHistoryRow(c, e,
                         activity.getScannedStore().wasScanned(e.host, e.port),
-                        activity.getFoundStore().isFound(e.host, e.port),
+                        e.verified,
                         activity.getCopiedStore().wasCopied(e.host, e.port),
                         activity.copyMarkListener(),
                         null,
@@ -268,8 +268,8 @@ public final class CheckTab {
                             }
                         } catch (Throwable ignored) {
                         }
-                        // Lưu vào Lịch sử trước khi vẽ thẻ — icon sao chép trên thẻ có thể đánh dấu ngay
-                        activity.getHistory().add(r);
+                        // Lưu vào Lịch sử trước khi vẽ thẻ — ghi nhận verified, icon sao chép đánh dấu ngay
+                        activity.getHistory().add(r, found);
                         resultArea.removeAllViews();
                         resultArea.addView(ResultRenderer.render(activity, r,
                                 activity.getScannedStore().wasScanned(r.host, r.port),

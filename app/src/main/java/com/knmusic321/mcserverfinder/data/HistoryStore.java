@@ -39,6 +39,13 @@ public final class HistoryStore {
         /** Đã được người dùng sao chép qua icon 📋 chưa — chỉ đổi khi người dùng chạm icon sao chép. */
         public boolean copied = false;
 
+        /**
+         * Đã được TÌM THẤY ONLINE ở LẦN QUÉT TRƯỚC (đánh dấu ✅️) chưa.
+         * Ghi nhận giá trị chụp ở thời điểm thêm mục (xem bộ nhớ ẩn có trùng IP chưa) —
+         * lần đầu tìm thấy = false (KHÔNG đánh dấu), lần quét lại có trùng = true.
+         */
+        public boolean verified = false;
+
         /** Có người chơi online không (nhóm "Có người chơi"). */
         public boolean hasPlayers() {
             return online && playersOnline > 0;
@@ -73,6 +80,7 @@ public final class HistoryStore {
                 e.plugins = o.optString("plugins", "");
                 e.whitelist = Whitelist.normalize(o.optInt("wl", Whitelist.UNKNOWN));
                 e.copied = o.optBoolean("cop", false);
+                e.verified = o.optBoolean("ver", false);
                 if (e.host.length() > 0) {
                     out.add(e);
                 }
@@ -84,6 +92,17 @@ public final class HistoryStore {
     }
 
     public synchronized void add(CheckResult r) {
+        add(r, false);
+    }
+
+    /**
+     * Thêm server vào Lịch sử.
+     *
+     * @param verified true nếu server này ĐÃ TỪNG được tìm thấy ONLINE ở lần quét trước
+     *                 (xem bộ nhớ ẩn có trùng IP chưa) → mục hiển thị ✅️; lần đầu tìm thấy
+     *                 thì truyền false → KHÔNG đánh dấu.
+     */
+    public synchronized void add(CheckResult r, boolean verified) {
         if (r == null || r.host == null) {
             return;
         }
@@ -104,6 +123,7 @@ public final class HistoryStore {
         int detected = r.whitelist == null ? Whitelist.UNKNOWN
                 : (r.whitelist.intValue() == Whitelist.YES ? Whitelist.YES : Whitelist.NO);
         e.whitelist = detected;
+        e.verified = verified;
         // Xóa mục cũ trùng host:port rồi thêm lên đầu (giữ ghi chú whitelist cũ nếu đã ghi)
         List<Entry> next = new ArrayList<Entry>();
         next.add(e);
@@ -114,6 +134,7 @@ public final class HistoryStore {
                     e.whitelist = old.whitelist;
                 }
                 e.copied = old.copied;
+                e.verified = verified || old.verified;
                 continue;
             }
             if (next.size() < MAX_ENTRIES) {
@@ -248,6 +269,7 @@ public final class HistoryStore {
                 }
                 o.put("wl", e.whitelist);
                 o.put("cop", e.copied);
+                o.put("ver", e.verified);
                 arr.put(o);
             }
             prefs.edit().putString(KEY, arr.toString()).apply();
